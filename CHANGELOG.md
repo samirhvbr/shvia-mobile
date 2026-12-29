@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.16 - Close six RustSec advisories in cookie, serde_json, url and zbus
+
+CI stops on advisories published after 0.7.15; `master` stops on them too. Only
+`src-tauri/Cargo.lock` changes:
+
+| Crate | From | To | Advisories | In the phone builds |
+|---|---|---|---|---|
+| `cookie` | 0.18.1 | 0.18.4 | RUSTSEC-2026-0594 | yes |
+| `serde_json` | 1.0.150 | 1.0.157 | RUSTSEC-2026-0649, -0650, -0659 | yes |
+| `url` | 2.5.8 | 2.5.9 | RUSTSEC-2026-0592 | yes |
+| `zbus` | 5.16.0 | 5.19.2 | RUSTSEC-2026-0724 | no, Linux desktop only |
+
+`async-executor` 1.14.1, `field-offset` 0.3.8 and `pin-project-lite` 0.2.19 replace versions
+withdrawn from crates.io. No ignore was added. `cargo deny check advisories`, the 27 host
+tests and clippy pass. Whether the shell can be reached through any of the six was not
+examined.
+
 ## 0.7.16 - Widgets and document previews of an answer open inside the app on iPhone
 
 ShvIA draws a widget, a document preview and the frame that runs Python from text the page
