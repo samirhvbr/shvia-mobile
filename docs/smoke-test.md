@@ -72,6 +72,9 @@ not prove the lifecycle event reaches the gate.
 
 ## iOS APNs
 
+With the server not collecting tokens (the default), a fresh install must show no question
+about notifications, at sign-in or in the chat. With it on, the chat asks once.
+
 On the signed candidate, record permission grant/denial, server registration
 without copying the device token, and controlled delivery in foreground,
 background and terminated states. Test taps when logged in, logged out, locked

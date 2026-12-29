@@ -156,8 +156,10 @@ and a pending cold-start route. Existing runtime APNs selectors produce an error
 rather than being silently replaced. Rust only logs registration errors to
 standard error; neither the page nor the user sees them.
 
-Permission is requested once per process at the first completed ShvIA page load,
-which can be the login page; this is not an authenticated-account check. Rust
+Permission is requested once per process, on the first ShvIA page that carries
+`<meta name="shvia-native-push" content="on">` (0.7.17). ShvIA web puts it on the
+signed-in chat page only while the server collects device tokens, which is off by
+default. Until 0.7.16 the first page asked, the login page included. Rust
 keeps the hexadecimal token in memory and delivers `__shviaPushToken`,
 `__shviaPushPlatform='ios'` and `shvia:push-token`. Web registers it using cookie/CSRF.
 Permission, token registration and production delivery need separate evidence.
