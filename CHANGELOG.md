@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.18 - A tapped notice opens its page after the lock, never past it
+
+A tap sent the page to the notice's address right after the app, coming back, had sent it to
+the lock. The last navigation wins, so the page could open without Face ID. No server notice was
+being sent, so nobody met this; it would have come with the first one. On a cold start, with
+the lock's own screen in front, the address was asked of that screen, which has no such page.
+
+The address now waits until its page loads. With the app in front it opens at once; otherwise
+after the lock, on the first page of a cold start, or after the sign-in. It is asked for once
+after a page loads, so a session that is over leads to the sign-in and does not loop, and it is
+dropped after ten minutes.
+
+Checked: host tests of the waiting rule and `prova:pagina` (12 cases). **Not measured on an
+iPhone.**
+
 ## 0.7.17 - The app covers the conversation in the app switcher, and the iPhone asks for Face ID after a file is attached
 
 What the shell adds to a page about leaving the app and coming back is now one script

@@ -39,6 +39,10 @@ for (const ios of [true, false]) {
     assert.deepEqual(p.foi, ["replace " + ALVO]); assert.ok(p.coberta());
   });
 }
+caso("a tapped notice opens its page, and never past the lock", () => {
+  const p = pagina(true); p.casca.abrir("/aprovacao/1"); assert.deepEqual(p.foi, ["assign /aprovacao/1"]);
+  const q = pagina(true); q.casca.trancar(ALVO); q.casca.abrir("/aprovacao/1"); assert.deepEqual(q.foi, ["replace " + ALVO]);
+});
 caso("iPhone: attaching a file does not spare the next lock", () => {
   const p = pagina(true); p.clicar(seletor); p.casca.outraTela(); p.casca.trancar(ALVO); assert.equal(p.foi.length, 1);
 });

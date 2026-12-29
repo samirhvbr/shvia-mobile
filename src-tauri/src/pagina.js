@@ -23,6 +23,9 @@ function daCasca(ios) {
     // On the way to the lock the cover stays: without it the page would show for a moment before the lock.
     descobrir: function () { if (!trancando) raiz.removeAttribute('data-shvia-fora'); },
     outraTela: ios ? function () {} : outraTela,
+    // A tapped notice. On the way to the lock it does not go: the last navigation wins, and it would open past the lock. The
+    // shell asks again when the page is back (`rota_ao_carregar`).
+    abrir: function (rota) { if (!trancando) location.assign(rota); },
     trancar: function (alvo) {
       var t = window.__shviaSeletorEm || 0;
       window.__shviaSeletorEm = 0;
