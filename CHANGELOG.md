@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.19 - The button and the tap of a notice work with the app closed
+
+The app told iOS who answers for its notices when the screen was created. iOS wakes a closed app
+for the button of a notice with no screen, so **Negar** had nobody to run it and did nothing, in
+silence, on a phone that had been locked for a while. A tap that opened the app from closed could
+be lost the same way. The plugin now answers from its creation, before iOS finishes launching the
+app, which is also what Apple asks for. The end of a tap is told to iOS on the main thread.
+
+Checked on Linux, compiling the plugin's own source with stand-ins for Apple's libraries and
+waking it with no screen: 0.7.18 answers nothing, neither the button nor the tap; 0.7.19 runs the
+button, says when it was not refused, and keeps the address of the tap for the page. ShvIA Bot has
+the same correction in 0.3.2. **Not built for iOS and not measured on an iPhone**: item 2 of
+"Pending approval" in `docs/smoke-test.md`.
+
 ## 0.7.18 - The notice of a pending approval has a button to refuse it
 
 ShvIA web can now send the pending approvals of Code to the iPhone, off by default. The owner

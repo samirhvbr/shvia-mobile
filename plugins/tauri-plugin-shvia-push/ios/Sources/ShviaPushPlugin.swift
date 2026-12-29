@@ -4,6 +4,7 @@
 // classe ObjC criada pelo tao em runtime, e ela NÃO implementa os seletores de
 // push. Por isso este plugin os ADICIONA via `class_addMethod` (adição, não
 // swizzle) no `load()`, antes de qualquer `registerForRemoteNotifications`.
+// Whoever answers for the notices is set earlier, in `init()`: see there.
 //
 // Eventos sobem ao Rust por um `Channel` (registrado via comando `watchToken`):
 //   {"type":"token","token":"<hex>"}   — device token do APNs
@@ -36,9 +37,13 @@ class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
   private var lastError: String?
   private var pendingRoute: String?
 
-  @objc public override func load(webview: WKWebView) {
+  /// Tauri creates the plugin before iOS finishes launching the app, and calls `load` only when there is a web view. An app that
+  /// was closed is woken by the button of a notice with no screen at all, so `load` never runs then: whoever answers for the
+  /// notices has to be here, or iOS has nobody to give the tap to and «Negar» does nothing, in silence. Apple asks for the same:
+  /// the delegate before the app finishes launching.
+  override init() {
+    super.init()
     ShviaPushPlugin.shared = self
-    injectAppDelegateHooks()
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     // Refusing asks for the phone to be unlocked. Approving is not here: it is on the page, behind the lock and the sign-in.
@@ -49,6 +54,11 @@ class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
       UNNotificationCategory(
         identifier: ShviaPushPlugin.approvalCategory, actions: [deny], intentIdentifiers: [], options: [])
     ])
+  }
+
+  // Asking Apple for the device token needs the page, which receives it.
+  @objc public override func load(webview: WKWebView) {
+    injectAppDelegateHooks()
   }
 
   private func words(_ portuguese: String, _ english: String) -> String {
@@ -154,15 +164,17 @@ class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
+    // UIKit works on the answer: off the main thread it can end the app as it opens.
+    let done = { DispatchQueue.main.async { completionHandler() } }
     let userInfo = response.notification.request.content.userInfo
     if response.actionIdentifier == ShviaPushPlugin.denyAction {
-      deny(userInfo, completionHandler)
+      deny(userInfo, done)
       return
     }
     if let route = userInfo["route"] as? String {
       deliverRoute(route)
     }
-    completionHandler()
+    done()
   }
 
   /// The «Negar» button. iOS runs it with the app in the background, and gives it until `done`. The address was signed by the
