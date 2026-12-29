@@ -949,6 +949,17 @@ mod tests {
         }
     }
 
+    /// The button of the notice calls our server and no other, and the names both sides use are the ones ShvIA web sends
+    /// (`App\\Services\\Push\\ApprovalNotice`). A SOURCE check: Swift compiles only on a Mac.
+    #[test]
+    fn o_botao_do_aviso_fala_com_o_servidor_do_app() {
+        let swift = include_str!("../../plugins/tauri-plugin-shvia-push/ios/Sources/ShviaPushPlugin.swift");
+        assert!(swift.contains(&format!("server = \"https://{}\"", super::SERVER_HOST)));
+        for nome in ["\"SHVIA_APPROVAL\"", "userInfo[\"deny\"]", "userInfo[\"route\"]", "path.hasPrefix(\"/push/aprovacao/\")", ".authenticationRequired"] {
+            assert!(swift.contains(nome), "{nome}");
+        }
+    }
+
     /// A SOURCE check, declared as one: these arms compile only for a phone. Leaving covers, coming back relocks, and being
     /// active again uncovers. Without the last, the control center would leave the page covered.
     #[test]

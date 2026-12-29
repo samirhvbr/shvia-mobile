@@ -25,6 +25,12 @@ class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
   // referência estática (há um único plugin por app).
   static weak var shared: ShviaPushPlugin?
 
+  // The pending approval (shvia-web, App\Services\Push\ApprovalNotice): the category of the notice and its one button.
+  private static let approvalCategory = "SHVIA_APPROVAL"
+  private static let denyAction = "SHVIA_DENY"
+  // Where the button reports. The notice brings only the path: an address in a notification never chooses the server.
+  private static let server = "https://ai.shvia.org"
+
   private var tokenChannel: Channel?
   private var lastToken: String?
   private var lastError: String?
@@ -33,7 +39,20 @@ class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
   @objc public override func load(webview: WKWebView) {
     ShviaPushPlugin.shared = self
     injectAppDelegateHooks()
-    UNUserNotificationCenter.current().delegate = self
+    let center = UNUserNotificationCenter.current()
+    center.delegate = self
+    // Refusing asks for the phone to be unlocked. Approving is not here: it is on the page, behind the lock and the sign-in.
+    let deny = UNNotificationAction(
+      identifier: ShviaPushPlugin.denyAction, title: words("Negar", "Deny"),
+      options: [.destructive, .authenticationRequired])
+    center.setNotificationCategories([
+      UNNotificationCategory(
+        identifier: ShviaPushPlugin.approvalCategory, actions: [deny], intentIdentifiers: [], options: [])
+    ])
+  }
+
+  private func words(_ portuguese: String, _ english: String) -> String {
+    return (Locale.preferredLanguages.first ?? "pt").hasPrefix("pt") ? portuguese : english
   }
 
   /// Adiciona `didRegisterForRemoteNotifications.../didFail...` na classe do
@@ -136,10 +155,54 @@ class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let userInfo = response.notification.request.content.userInfo
+    if response.actionIdentifier == ShviaPushPlugin.denyAction {
+      deny(userInfo, completionHandler)
+      return
+    }
     if let route = userInfo["route"] as? String {
       deliverRoute(route)
     }
     completionHandler()
+  }
+
+  /// The «Negar» button. iOS runs it with the app in the background, and gives it until `done`. The address was signed by the
+  /// server for this request and this phone, and only refuses: no session and no credential of the person is used or kept.
+  private func deny(_ userInfo: [AnyHashable: Any], _ done: @escaping () -> Void) {
+    let route = userInfo["route"] as? String
+    guard let path = userInfo["deny"] as? String, path.hasPrefix("/push/aprovacao/"),
+      let url = URL(string: ShviaPushPlugin.server + path)
+    else {
+      tellNotDenied(nil, route)
+      done()
+      return
+    }
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    URLSession(configuration: .ephemeral).dataTask(with: request) { data, response, _ in
+      let refused = (response as? HTTPURLResponse)?.statusCode != 200
+      let answer = refused ? nil : (try? JSONSerialization.jsonObject(with: data ?? Data())) as? [String: Any]
+      let state = answer?["estado"] as? String
+      DispatchQueue.main.async {
+        if state != "negado" { self.tellNotDenied(state, route) }
+        done()
+      }
+    }.resume()
+  }
+
+  /// The person tapped «Negar» and the agent was not stopped by it: say so, and let the tap open the request.
+  private func tellNotDenied(_ state: String?, _ route: String?) {
+    let content = UNMutableNotificationContent()
+    content.title = words("Não foi negado pelo aviso", "Not denied from the notification")
+    switch state {
+    case "ja_decidido": content.body = words("Este pedido já tinha sido decidido.", "This request had already been decided.")
+    case "expirado": content.body = words("Este pedido expirou.", "This request has expired.")
+    default: content.body = words("Toque para abrir o pedido e decidir.", "Tap to open the request and decide.")
+    }
+    content.sound = .default
+    if let route = route { content.userInfo = ["route": route] }
+    UNUserNotificationCenter.current().add(
+      UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
   }
 }
 

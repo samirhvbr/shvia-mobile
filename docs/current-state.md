@@ -179,6 +179,14 @@ keeps the hexadecimal token in memory and delivers `__shviaPushToken`,
 `__shviaPushPlatform='ios'` and `shvia:push-token`. Web registers it using cookie/CSRF.
 Permission, token registration and production delivery need separate evidence.
 
+The notice of a pending Code approval (category `SHVIA_APPROVAL`, sent by ShvIA web while its
+switch is on) has one button, **Negar** (0.7.18). iOS asks for the phone to be unlocked and runs
+it with the app in the background: the plugin calls `https://ai.shvia.org` with the path that
+came in the notice, signed by the server for that request and that phone, which can only
+refuse. No session, cookie or credential is used or kept. Any answer other than `negado`
+raises a local notice that says so and opens the request. Approving is only on the page. Whether iOS
+starts the app for the button after it was closed by the person needs device evidence.
+
 Tap routes must start with one slash and pass a character filter; this is not a custom
 URL scheme. Since 0.7.18 a route waits until its page loads (`rota_ao_carregar`): it is
 opened at once when the app is in front with nothing in the way, and otherwise after the
