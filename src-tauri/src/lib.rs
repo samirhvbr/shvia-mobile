@@ -381,6 +381,17 @@ fn is_internal(url: &tauri::Url) -> bool {
     }
 }
 
+/// The frames the page builds itself, from text it already has: the widgets and document previews of an answer, and the
+/// frame that runs Python (`srcdoc` in shvia-web). WebKit asks the app about each one, and wry 0.57 passes on the address
+/// alone, without saying that it is a frame inside the page. Until 0.7.16 the answer was no, and `about:srcdoc` went to the
+/// system browser: the frame stayed blank. Android's WebView does not ask about `about:` inside a frame.
+///
+/// Nothing is reached by saying yes. The document comes from the page, which isolates it (`sandbox`, a CSP without network),
+/// and the window itself cannot go to `about:srcdoc`. What such a frame tries to open is a new question, answered above:
+/// the page's own `frame-src` is what stops it from opening an address by itself (shvia-web, WIDGETS-NA-RESPOSTA.md).
+fn e_quadro_da_pagina(url: &tauri::Url) -> bool {
+    matches!(url.as_str(), "about:srcdoc" | "about:blank")
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -439,7 +450,7 @@ pub fn run() {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("ShvIA")
                 .on_navigation(move |url| {
-                    if is_internal(url) || e_login_do_github(url) {
+                    if is_internal(url) || e_login_do_github(url) || e_quadro_da_pagina(url) {
                         return true;
                     }
                     // link externo → navegador do SO, não dentro do app.
@@ -576,7 +587,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        alvo_da_retrava, decodificar_ate, e_login_do_github, is_internal, nome_seguro,
+        alvo_da_retrava, decodificar_ate, e_login_do_github, e_quadro_da_pagina, is_internal, nome_seguro,
         push_token_js, recebe_script_da_casca, retrava_js, PONTE_SALVAR_JS, SERVER_HOSTS,
     };
 
@@ -729,6 +740,19 @@ mod tests {
         }
     }
 
+    /// On iPhone the widgets and previews of an answer are asked about like any navigation (0.7.16). They stay, and get
+    /// neither the shell's script nor the push token; no other address of that kind does.
+    #[test]
+    fn os_quadros_da_pagina_ficam_no_app_e_nao_recebem_a_casca() {
+        for u in ["about:srcdoc", "about:blank"] {
+            assert!(e_quadro_da_pagina(&url(u)), "{u} is a frame of the page");
+            assert!(!is_internal(&url(u)) && !recebe_script_da_casca(&url(u)), "{u} is not the server");
+        }
+        for u in ["about:config", "data:text/html,oi", "blob:https://ai.shvia.org/x", "https://exemplo.com/"] {
+            assert!(!e_quadro_da_pagina(&url(u)), "{u} should not stay");
+        }
+    }
+
     /// The shell's script (and the push token in it) goes to the ShvIA server only, never to
     /// the GitHub pages that now load inside the app, and never to the local shell.
     ///
@@ -746,7 +770,7 @@ mod tests {
             .next()
             .expect("o módulo de testes fica no fim do arquivo");
         assert!(codigo.contains("} else if recebe_script_da_casca(payload.url()) {"));
-        assert!(codigo.contains("if is_internal(url) || e_login_do_github(url) {"));
+        assert!(codigo.contains("if is_internal(url) || e_login_do_github(url) || e_quadro_da_pagina(url) {"));
         // The push token's own delivery (iOS) goes through the same filter as the page load.
         assert!(codigo.contains("if w.url().is_ok_and(|u| recebe_script_da_casca(&u)) {"));
     }

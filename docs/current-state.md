@@ -60,8 +60,8 @@ The remote offline banner reacts to an `offline` event (or a page that loads whi
 the WebView reports offline) with a same-origin `/up` probe and five-second timeout.
 Unlike the startup probe, a non-2xx answer counts as a failure. While a failure is
 shown, it probes every 15 seconds; `online` hides the banner, and tapping it reloads
-the page. This is recovery UI, not continuous health monitoring. Reloading does not
-guarantee preservation of unsent Web state.
+the page. This is recovery UI, not continuous health monitoring. Reloading keeps
+unsent text, not attached files or other unsent Web state.
 
 ## Biometric gate and lifecycle
 
@@ -74,7 +74,8 @@ where supported.
 The local page reports the active gate through `trava_biometrica`. On mobile
 `WindowEvent::Resumed`, Rust sends a ShvIA page to the local gate, carrying only
 path and query. Unlock reloads the Web page; it does not restore arbitrary DOM
-state. The iOS scene manifest is part of this lifecycle contract: in scene mode,
+state. ShvIA web brings back the text typed and not sent, not the attached files (its
+`docs/FRONTEND/UNSENT-DRAFT.md`). The iOS scene manifest is part of this lifecycle contract: in scene mode,
 tao 0.37.1 emits `Resumed` from `sceneWillEnterForeground` (Android: `onResume`).
 That mapping is read from tao's source; it still needs device evidence on iOS 27.
 
@@ -107,7 +108,10 @@ ACL, and a host test fails if a remote capability grants anything else.
 Internal HTTPS hosts are exactly `ai.shvia.org`, `ia.shvia.org` and
 `ia.blue3.com.br`. Ordinary external links, including `shvia.org`, open in the
 system browser. GitHub HTTPS `/login`, `/login/*`, `/session` and `/sessions/*`
-stay inside for OAuth. GitHub receives no remote capability and is excluded
+stay inside for OAuth. The frames the page builds from its own text (`about:srcdoc`,
+`about:blank`: widgets, document previews, the Python frame) stay inside too since 0.7.16,
+with nothing of the shell in them; what one of them may load is decided by the page's
+`frame-src`, in ShvIA web. GitHub receives no remote capability and is excluded
 from normal page-load injection. The asynchronous push path is separate, with its own URL and
 host checks; see [Integration](integration.md) and its acceptance limits.
 
