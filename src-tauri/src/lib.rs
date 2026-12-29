@@ -960,6 +960,20 @@ mod tests {
         }
     }
 
+    /// The button of a notice wakes a closed app with no screen, so no web view, and `load` never runs. Whoever answers for the
+    /// notices is set when the plugin is created, and the end of a tap is told on the main thread. A SOURCE check, as above.
+    #[test]
+    fn quem_responde_pelos_avisos_existe_antes_da_tela() {
+        let swift = include_str!("../../plugins/tauri-plugin-shvia-push/ios/Sources/ShviaPushPlugin.swift");
+        let (_, criado) = swift.split_once("override init() {").expect("the plugin has an init");
+        let (criado, tela) = criado.split_once("override func load(webview: WKWebView) {").expect("and a load, after it");
+        for passo in ["ShviaPushPlugin.shared = self", "center.delegate = self", "center.setNotificationCategories("] {
+            assert!(criado.contains(passo) && !tela.contains(passo), "{passo}");
+        }
+        assert_eq!(swift.matches("completionHandler()").count(), 1);
+        assert!(swift.contains("let done = { DispatchQueue.main.async { completionHandler() } }"));
+    }
+
     /// A SOURCE check, declared as one: these arms compile only for a phone. Leaving covers, coming back relocks, and being
     /// active again uncovers. Without the last, the control center would leave the page covered.
     #[test]

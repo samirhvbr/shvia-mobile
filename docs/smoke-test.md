@@ -86,7 +86,9 @@ Pending approval (0.7.18, with the server's switch on). Leave a command waiting 
 
 1. The notice shows the project and not the command.
 2. Hold it and tap **Negar**: the phone asks to be unlocked, the notice goes away, and the Code
-   screen applies the refusal within seconds. Repeat with the app closed from the app switcher.
+   screen applies the refusal within seconds. Repeat with the app closed from the app
+   switcher, and after restarting the phone, unlocking it once and not opening the app: until
+   0.7.18 nobody answered there.
 3. Tap another one with the lock on: Face ID is asked **before** the request appears. Repeat with
    the app closed, and signed out.
 4. Refuse one that was already decided on the computer: a second notice says so.
