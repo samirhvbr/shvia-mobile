@@ -46,6 +46,58 @@ struct TravaLigada(AtomicBool);
 /// send the webview back there.
 struct CascaLocal(Mutex<Option<tauri::Url>>);
 
+/// The page a tapped notice leads to, until it is on screen. The tap can come before the page exists (a cold start), with the
+/// lock in the way, or with the session over, and going at once lost it or, worse, opened it past the lock.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+struct RotaDoAviso(Mutex<Option<RotaPendente>>);
+
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+struct RotaPendente {
+    rota: String,
+    desde: std::time::Instant,
+    /// Asked for once after a page finished loading. What comes back then is the server's answer, and it is not asked again:
+    /// a session that is over goes to the sign-in, which already leads to the page asked for.
+    pedida: bool,
+}
+
+/// How long a tap still means «open this». An approval lives 15 minutes.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+const VALIDADE_DA_ROTA: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// A ShvIA page finished loading: the route to open now, if one waits. It leaves the wait when its page is the one that loaded,
+/// when it was already asked for, or when it is too old.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn rota_ao_carregar(
+    espera: &mut Option<RotaPendente>,
+    url: &tauri::Url,
+    agora: std::time::Instant,
+) -> Option<String> {
+    let mut rota = espera.take()?;
+    let mut aqui = url.path().to_string();
+    if let Some(q) = url.query() {
+        aqui.push('?');
+        aqui.push_str(q);
+    }
+    if rota.pedida || aqui == rota.rota || agora.duration_since(rota.desde) > VALIDADE_DA_ROTA {
+        return None;
+    }
+    rota.pedida = true;
+    let abrir = rota.rota.clone();
+    *espera = Some(rota);
+    Some(abrir)
+}
+
+/// The route comes in the notice, which is not trusted: a simple path of the site, and nothing that could leave the string it
+/// is written in.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn rota_segura(rota: &str) -> bool {
+    rota.starts_with('/')
+        && !rota.starts_with("//")
+        && rota
+            .chars()
+            .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '\\' | '<' | '>' | '`'))
+}
+
 /// Called by the local shell only. The `default` capability (local pages) allows it; the
 /// `servidor-shvia` capability, the only one with `remote` URLs, allows `salvar_arquivo`
 /// and nothing else, so the ShvIA page cannot reach this (ADR-005).
@@ -95,7 +147,7 @@ fn pagina_js() -> String {
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn cobrir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if app.state::<TravaLigada>().0.load(Ordering::SeqCst) {
-        na_pagina(app, "cobrir");
+        na_pagina(app, "cobrir()");
     }
 }
 
@@ -104,7 +156,7 @@ fn cobrir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 fn na_pagina<R: tauri::Runtime>(app: &tauri::AppHandle<R>, acao: &str) {
     if let Some(janela) = app.get_webview_window("main") {
         if janela.url().is_ok_and(|u| recebe_script_da_casca(&u)) {
-            let _ = janela.eval(format!("window.__shviaCasca&&window.__shviaCasca.{acao}();"));
+            let _ = janela.eval(format!("window.__shviaCasca&&window.__shviaCasca.{acao};"));
         }
     }
 }
@@ -447,7 +499,7 @@ pub fn run() {
                     tauri::WindowEvent::Suspended => cobrir(janela.app_handle()),
                     tauri::WindowEvent::Resumed => retravar(janela.app_handle()),
                     // After `Resumed` when the app comes from the background; alone when it was only inactive.
-                    tauri::WindowEvent::Focused(true) => na_pagina(janela.app_handle(), "descobrir"),
+                    tauri::WindowEvent::Focused(true) => na_pagina(janela.app_handle(), "descobrir()"),
                     _ => {}
                 }
             }
@@ -460,6 +512,7 @@ pub fn run() {
             app.manage(PushToken(Mutex::new(None)));
             app.manage(TravaLigada(AtomicBool::new(false)));
             app.manage(CascaLocal(Mutex::new(None)));
+            app.manage(RotaDoAviso(Mutex::new(None)));
             #[cfg(target_os = "ios")]
             app.manage(PushPermissionAsked(AtomicBool::new(false)));
 
@@ -505,6 +558,14 @@ pub fn run() {
                                 if let Some(tjs) = push_token_js(&tok) {
                                     js.push_str(&tjs);
                                 }
+                            }
+                            // A tapped notice still waiting for its page. After the page script, which knows about the lock.
+                            if let Some(rota) = rota_ao_carregar(
+                                &mut webview.state::<RotaDoAviso>().0.lock().unwrap(),
+                                payload.url(),
+                                std::time::Instant::now(),
+                            ) {
+                                js.push_str(&format!("window.__shviaCasca.abrir({rota:?});"));
                             }
                             let _ = webview.eval(js);
 
@@ -564,20 +625,16 @@ pub fn run() {
                             }
                         }
                         Some("route") => {
-                            // Tap em notificação. Só caminho relativo simples:
-                            // nada de URL absoluta/esquema/escape — a rota vem
-                            // do payload do push e não é confiável por padrão.
-                            if let Some(route) = v.get("route").and_then(|r| r.as_str()) {
-                                let segura = route.starts_with('/')
-                                    && !route.starts_with("//")
-                                    && route.chars().all(|c| {
-                                        c.is_ascii_graphic()
-                                            && !matches!(c, '"' | '\'' | '\\' | '<' | '>' | '`')
+                            // A tapped notice. It waits in `RotaDoAviso` until its page loads, and is tried now, for when
+                            // the app was already open with nothing in the way.
+                            if let Some(rota) = v.get("route").and_then(|r| r.as_str()) {
+                                if rota_segura(rota) {
+                                    *handle.state::<RotaDoAviso>().0.lock().unwrap() = Some(RotaPendente {
+                                        rota: rota.to_string(),
+                                        desde: std::time::Instant::now(),
+                                        pedida: false,
                                     });
-                                if segura {
-                                    if let Some(w) = handle.get_webview_window("main") {
-                                        let _ = w.eval(format!("location.assign({route:?})"));
-                                    }
+                                    na_pagina(&handle, &format!("abrir({rota:?})"));
                                 }
                             }
                         }
@@ -610,7 +667,8 @@ pub fn run() {
 mod tests {
     use super::{
         alvo_da_retrava, decodificar_ate, e_login_do_github, e_quadro_da_pagina, is_internal, nome_seguro,
-        pagina_js, push_token_js, recebe_script_da_casca, retrava_js, PONTE_SALVAR_JS, SERVER_HOSTS,
+        pagina_js, push_token_js, recebe_script_da_casca, retrava_js, rota_ao_carregar, rota_segura,
+        RotaPendente, PONTE_SALVAR_JS, SERVER_HOSTS, VALIDADE_DA_ROTA,
     };
 
     /// The page supplies the name, so it is cleaned, never trusted as a path.
@@ -860,6 +918,37 @@ mod tests {
         assert!(pagina_js().starts_with("(// What the shell adds") && pagina_js().ends_with(")(false);"));
     }
 
+    /// A tapped notice opens its page once: not past a page that is already it, not again when the server sent it elsewhere (a
+    /// session that is over goes to the sign-in, which leads back by itself), and not long after the tap.
+    #[test]
+    fn a_rota_do_aviso_espera_a_pagina_e_abre_uma_vez() {
+        let rota = "/aprovacao/00000000-0000-4000-8000-000000000001";
+        let agora = std::time::Instant::now();
+        let nova = || Some(RotaPendente { rota: rota.into(), desde: agora, pedida: false });
+        let em = |p: &str| url(&format!("https://ai.shvia.org{p}"));
+
+        let mut espera = nova();
+        assert_eq!(rota_ao_carregar(&mut espera, &em("/chat"), agora).as_deref(), Some(rota), "unlocked, the chat loaded");
+        assert!(rota_ao_carregar(&mut espera, &em(rota), agora).is_none() && espera.is_none(), "it arrived");
+
+        let mut espera = nova();
+        assert!(rota_ao_carregar(&mut espera, &em("/chat"), agora).is_some());
+        assert!(rota_ao_carregar(&mut espera, &em("/login"), agora).is_none() && espera.is_none(), "no second try, no loop");
+
+        let mut espera = nova();
+        let tarde = agora + VALIDADE_DA_ROTA + std::time::Duration::from_secs(1);
+        assert!(rota_ao_carregar(&mut espera, &em("/chat"), tarde).is_none() && espera.is_none(), "too old");
+        assert!(rota_ao_carregar(&mut None, &em("/chat"), agora).is_none());
+    }
+
+    #[test]
+    fn a_rota_do_aviso_e_um_caminho_do_site_e_nada_mais() {
+        assert!(rota_segura("/aprovacao/1?x=2"));
+        for r in ["https://evil.test/", "//evil.test/", "aprovacao/1", "/a\"b", "/a'b", "/a\\b", "/a<b", "/a`b", "/a b", "/a\nb", ""] {
+            assert!(!rota_segura(r), "{r:?}");
+        }
+    }
+
     /// A SOURCE check, declared as one: these arms compile only for a phone. Leaving covers, coming back relocks, and being
     /// active again uncovers. Without the last, the control center would leave the page covered.
     #[test]
@@ -868,7 +957,7 @@ mod tests {
         for braco in [
             "tauri::WindowEvent::Suspended => cobrir(janela.app_handle()),",
             "tauri::WindowEvent::Resumed => retravar(janela.app_handle()),",
-            "tauri::WindowEvent::Focused(true) => na_pagina(janela.app_handle(), \"descobrir\"),",
+            "tauri::WindowEvent::Focused(true) => na_pagina(janela.app_handle(), \"descobrir()\"),",
         ] {
             assert!(codigo.contains(braco), "{braco}");
         }

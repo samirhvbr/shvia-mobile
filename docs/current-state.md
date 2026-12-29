@@ -179,7 +179,11 @@ keeps the hexadecimal token in memory and delivers `__shviaPushToken`,
 `__shviaPushPlatform='ios'` and `shvia:push-token`. Web registers it using cookie/CSRF.
 Permission, token registration and production delivery need separate evidence.
 
-Tap routes must start with one slash and pass a character filter. Rust applies
-`location.assign` in the current WebView; this is not a custom URL scheme.
-Cold start, a locked/logged-out app and OAuth require device acceptance before
-claiming they always return to the intended ShvIA screen.
+Tap routes must start with one slash and pass a character filter; this is not a custom
+URL scheme. Since 0.7.18 a route waits until its page loads (`rota_ao_carregar`): it is
+opened at once when the app is in front with nothing in the way, and otherwise after the
+lock, the first page of a cold start or the sign-in. It is asked for once after a page
+loads, and dropped after ten minutes. Until 0.7.17 the page was sent to the route right
+after being sent to the lock; the last navigation wins, so a tap could open the page
+without Face ID. No notice was being sent then. Device acceptance is still required for
+cold start, the locked and signed-out app, and OAuth.
