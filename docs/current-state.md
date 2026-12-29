@@ -138,6 +138,9 @@ computed from the base64 length. Cancel returns `{saved:false,path:null}`; succe
 reports the suggested name rather than an Android provider URI. This is not
 Desktop's `spawn`/`send` bridge.
 
+Three refusals start with a stable code the page turns into words: `E_SAVE_SIZE`,
+`E_SAVE_EXISTS` and `E_SAVE_BUSY` (0.7.17). The text after the code is for diagnosis.
+
 iOS reserves that name in app Documents without replacing an existing file. A
 collision returns an error before opening the export sheet, preserving the existing
 document. Only one export may hold the native sheet at a time. Its staged file is
