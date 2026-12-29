@@ -14,7 +14,7 @@ frame to the app (`aw_contents_client_bridge.cc`).
 
 With the frames open, a widget could try to load an address by itself, and the app would
 hand that to the system browser with no tap. ShvIA web closes that on its side, with
-`frame-src 'self'` in the chat page. **Publish that web version before this app version.**
+`frame-src 'none'` in the chat page. **Publish that web version before this app version.**
 
 Checked in WebKitGTK 2.54, the same engine family, with the page's own frames and the
 app's rule: before, the widget, the preview and the script frame were all refused; after,
