@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.16 - Widgets and document previews of an answer open inside the app on iPhone
+
+ShvIA draws a widget, a document preview and the frame that runs Python from text the page
+already has (`srcdoc`). WebKit asks the app about each of these frames, and wry 0.57 hands
+over only the address, `about:srcdoc`, without saying that it is a frame of the page. The
+navigation filter did not know it, so the app refused the frame and sent `about:srcdoc` to
+the system browser: the space stayed blank. `e_quadro_da_pagina` now keeps `about:srcdoc`
+and `about:blank` inside. They get no shell script, no push token and no native command.
+
+Android was not affected: Chromium's WebView does not offer `about:` navigations inside a
+frame to the app (`aw_contents_client_bridge.cc`).
+
+With the frames open, a widget could try to load an address by itself, and the app would
+hand that to the system browser with no tap. ShvIA web closes that on its side, with
+`frame-src 'self'` in the chat page. **Publish that web version before this app version.**
+
+Checked in WebKitGTK 2.54, the same engine family, with the page's own frames and the
+app's rule: before, the widget, the preview and the script frame were all refused; after,
+all three opened, and the address a script tried to open by itself was stopped by
+`frame-src`. A host test covers which addresses stay. **Not measured on an iPhone**: the
+check is in `docs/smoke-test.md`.
+
 ## 0.7.15 - The Release notes of a version collect every CHANGELOG section it has, not only the first
 
 `tools/release.sh` took a version's notes from the first heading that began with it

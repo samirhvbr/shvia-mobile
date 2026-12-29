@@ -34,6 +34,7 @@ Per check: PASS / FAIL / NOT RUN, observed result, evidence and issue link.
 | Attachments/camera | Select file/photo and upload; cancel/deny remains usable |
 | Export | Save/open text, PDF/image and compare contents; cancel reports no success; repeat name |
 | Keyboard/rotation | Accessible composer, safe areas, scrolling and landscape |
+| Widget and preview | Ask for a small interactive panel: it draws in the answer, and the system browser does not open. In an `html` block, **Visualizar** shows the page |
 | External link | System browser, including landing and GitHub repositories |
 | GitHub connection | Password/2FA round trip returns to the same account; test SSO separately |
 
@@ -62,8 +63,9 @@ filesystem and guard; these native observations still need the candidate build.
    off entirely, relaunch: the app goes in (no lock is possible there).
 4. Return from a file picker with a selection and after cancellation; the one-resume
    exception should preserve the result. Then background normally and verify relock.
-5. Verify the intended path returns after unlock; record draft/state loss because
-   the gate reloads the page rather than guaranteeing in-memory restoration.
+5. Verify the intended path returns after unlock. Type a few lines in the chat, leave the
+   app, come back and unlock: the text is in the composer of the same conversation. With a
+   file attached, the text returns and the page asks for the file again.
 
 The iOS 27 scene correction needs testing on that OS; a successful archive does
 not prove the lifecycle event reaches the gate.
