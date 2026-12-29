@@ -69,7 +69,9 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
      (`trava_biometrica`), which the remote page still cannot reach. Only the page's
      path travels to the gate and back, never a host. A file picker opened in the last
      10 minutes spares one resume, because on Android coming back from the picker is
-     itself a resume.
+     itself a resume. **Since 0.7.17 only Android has this exception**, for the picker and
+     for «save as»: the iPhone opens both inside the app, so the mark was left over and
+     spared a later return. The page is also covered while the app is off the screen.
   2. **Push (APNs)** — **o lado SERVIDOR saiu do bloqueio: está PRONTO** desde o
      **SHVIA-WEB 2.51.0 (16/07)**, no mesmo dia deste ADR — que por isso ficou
      desatualizado até 28/07. Já existem lá: `POST /push/token` e

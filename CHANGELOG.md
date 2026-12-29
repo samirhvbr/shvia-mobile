@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.17 - The app covers the conversation in the app switcher, and the iPhone asks for Face ID after a file is attached
+
+What the shell adds to a page about leaving the app and coming back is now one script
+(`src-tauri/src/pagina.js`), exercised by `npm run prova:pagina`, also in CI.
+
+- **App switcher.** With the lock on, the page covers itself when the app leaves the screen, and
+  uncovers when it is active again. On the way to the lock it stays covered. Scroll position,
+  focus and the text being typed stay. With the lock off nothing changes.
+- **Face ID.** Opening a file picker spared the next lock for ten minutes, because on Android the
+  picker is another screen and coming back from it is a return to the app. The iPhone opens it
+  inside the app, so the mark was left over and the next real return could come in without Face
+  ID. Only Android has the exception now, and there it also covers «save as», which locked the app
+  and reloaded the page in the middle of a save.
+- **«Aprovações» on the iPhone.** The webview opens no window there, and a link of ours that asks
+  for one did nothing. It opens in the page.
+
+Checked: 28 host tests, `prova:pagina` (11 cases), and the cover in Chromium and WebKitGTK over
+an open dialog. **Not measured on an iPhone**: the checks are in `docs/smoke-test.md`.
+
 ## 0.7.17 - A refused save tells the page why, with a stable code
 
 Too large, a name the app already keeps, and another save window open now start with

@@ -75,31 +75,39 @@ fn alvo_da_retrava(casca: &tauri::Url, atual: &tauri::Url) -> Option<String> {
     Some(alvo.to_string())
 }
 
-/// The page decides whether to go, because only it knows one thing: a file picker that was
-/// just opened. Android runs the picker as another activity, so coming back from it is ALSO
-/// a resume, and relocking there would reload the page and throw the chosen file away. The
-/// mark lasts 10 minutes and is spent by the first resume, picker or not.
+/// The page decides whether to go (`trancar` in pagina.js), because only it knows one thing: a screen of the system that was
+/// just opened over the app and hands something back. A page still loading has no script yet, and goes.
 // Only the mobile `Resumed` handler calls these; on the host they are reached by tests.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn retrava_js(alvo: &str) -> String {
-    format!(
-        "(function(){{var t=window.__shviaSeletorEm||0;window.__shviaSeletorEm=0;if(t&&Date.now()-t<600000)return;location.replace({alvo:?});}})();"
-    )
+    format!("(function(c){{c?c.trancar({alvo:?}):location.replace({alvo:?})}})(window.__shviaCasca);")
 }
 
-/// Injected with the offline banner: marks when a file input is opened, for `retrava_js`.
-/// A capture listener on `document` sees it because the ShvIA's file inputs live in the DOM
-/// (`hidden`) and are opened with `.click()`, which dispatches a real click (checked on
-/// 24/09/2026: `attach-input`, `project-files-input`, `cc-anexo-input`). An input opened
-/// while detached from the document would slip past; there is none today.
-const MARCA_SELETOR_JS: &str = r#"(function () {
-  if (window.__shviaSeletor) return;
-  window.__shviaSeletor = true;
-  document.addEventListener('click', function (e) {
-    var el = e.target;
-    if (el && el.matches && el.matches('input[type=file]')) window.__shviaSeletorEm = Date.now();
-  }, true);
-})();"#;
+/// What the shell adds to a ShvIA page about leaving the app and coming back: the cover, the relock with the return it
+/// spares on Android, and on the iPhone the links that ask for a window.
+fn pagina_js() -> String {
+    format!("({})({});", include_str!("pagina.js"), cfg!(target_os = "ios"))
+}
+
+/// The app is leaving the screen. With the lock on, the page covers itself before the system takes the picture it shows in the
+/// app switcher. iOS raises `Suspended` from `sceneWillResignActive`, which also comes with the control center or a permission
+/// question, and `Focused(true)` when the app is active again. ShvIA Money does the same, accepted on an iPhone on 12/12/2026.
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn cobrir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if app.state::<TravaLigada>().0.load(Ordering::SeqCst) {
+        na_pagina(app, "cobrir");
+    }
+}
+
+/// Calls the page script, in a ShvIA page and nowhere else.
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn na_pagina<R: tauri::Runtime>(app: &tauri::AppHandle<R>, acao: &str) {
+    if let Some(janela) = app.get_webview_window("main") {
+        if janela.url().is_ok_and(|u| recebe_script_da_casca(&u)) {
+            let _ = janela.eval(format!("window.__shviaCasca&&window.__shviaCasca.{acao}();"));
+        }
+    }
+}
 
 /// Relock on return: runs on every resume of the main window, and does nothing unless the
 /// lock is on and the current page is the ShvIA server.
@@ -154,10 +162,11 @@ const PONTE_SALVAR_JS: &str = r#"(function () {
   if (typeof p.saveFile === 'function') return;
   p.saveFile = function (a) {
     a = a || {};
+    if (window.__shviaCasca) window.__shviaCasca.outraTela();
     return window.__TAURI_INTERNALS__.invoke('salvar_arquivo', {
       nome: String(a.name || ''),
       dadosBase64: String(a.dataBase64 || '')
-    });
+    }).catch(function (e) { window.__shviaSeletorEm = 0; throw e; });
   };
 })();"#;
 
@@ -434,8 +443,12 @@ pub fn run() {
             // without scenes). The Face ID prompt itself does not fire it.
             #[cfg(mobile)]
             {
-                if let tauri::WindowEvent::Resumed = evento {
-                    retravar(janela.app_handle());
+                match evento {
+                    tauri::WindowEvent::Suspended => cobrir(janela.app_handle()),
+                    tauri::WindowEvent::Resumed => retravar(janela.app_handle()),
+                    // After `Resumed` when the app comes from the background; alone when it was only inactive.
+                    tauri::WindowEvent::Focused(true) => na_pagina(janela.app_handle(), "descobrir"),
+                    _ => {}
                 }
             }
             #[cfg(not(mobile))]
@@ -481,7 +494,7 @@ pub fn run() {
                                 "window.__shviaShellVersion={:?};{}{}{}",
                                 env!("CARGO_PKG_VERSION"),
                                 OFFLINE_BANNER_JS,
-                                MARCA_SELETOR_JS,
+                                pagina_js(),
                                 PONTE_SALVAR_JS
                             );
                             // Token de push conhecido? Reinjetar a cada load —
@@ -597,7 +610,7 @@ pub fn run() {
 mod tests {
     use super::{
         alvo_da_retrava, decodificar_ate, e_login_do_github, e_quadro_da_pagina, is_internal, nome_seguro,
-        push_token_js, recebe_script_da_casca, retrava_js, PONTE_SALVAR_JS, SERVER_HOSTS,
+        pagina_js, push_token_js, recebe_script_da_casca, retrava_js, PONTE_SALVAR_JS, SERVER_HOSTS,
     };
 
     /// The page supplies the name, so it is cleaned, never trusted as a path.
@@ -638,7 +651,7 @@ mod tests {
         assert!(codigo.contains("async fn salvar_arquivo<R: tauri::Runtime>("));
         assert!(codigo.contains("    nome: String,\n    dados_base64: String,"));
         // And it reaches the page through the injection that only the ShvIA hosts get.
-        assert!(codigo.contains("MARCA_SELETOR_JS,\n                                PONTE_SALVAR_JS"));
+        assert!(codigo.contains("pagina_js(),\n                                PONTE_SALVAR_JS"));
     }
 
     /// What the Android manifest asks for, read from the file the build uses. Voice dictation and
@@ -837,14 +850,31 @@ mod tests {
         assert!(alvo_da_retrava(&casca, &url("https://ia.blue3.com.br/x")).is_some());
     }
 
-    /// The injected JS spares a file picker opened in the last 10 minutes, spends the mark
-    /// either way, and carries the target as a string literal.
+    /// The relock goes through the page script when it is there, and straight to the lock when the page is still loading. The
+    /// target is a string literal in both. What the script decides is exercised by `npm run prova:pagina`.
     #[test]
-    fn o_js_da_retrava_poupa_o_seletor_e_leva_o_alvo_como_texto() {
+    fn o_js_da_retrava_leva_o_alvo_como_texto_com_e_sem_o_script() {
         let js = retrava_js("tauri://localhost/index.html?relock=%2Fchat");
-        assert!(js.contains("location.replace(\"tauri://localhost/index.html?relock=%2Fchat\")"));
-        assert!(js.contains("window.__shviaSeletorEm=0;"));
-        assert!(js.contains("<600000)return;"));
+        assert!(js.contains("c.trancar(\"tauri://localhost/index.html?relock=%2Fchat\")"));
+        assert!(js.contains(":location.replace(\"tauri://localhost/index.html?relock=%2Fchat\")"));
+        assert!(pagina_js().starts_with("(// What the shell adds") && pagina_js().ends_with(")(false);"));
+    }
+
+    /// A SOURCE check, declared as one: these arms compile only for a phone. Leaving covers, coming back relocks, and being
+    /// active again uncovers. Without the last, the control center would leave the page covered.
+    #[test]
+    fn a_janela_cobre_retrava_e_descobre() {
+        let codigo = include_str!("lib.rs").split("#[cfg(test)]").next().expect("source above the tests");
+        for braco in [
+            "tauri::WindowEvent::Suspended => cobrir(janela.app_handle()),",
+            "tauri::WindowEvent::Resumed => retravar(janela.app_handle()),",
+            "tauri::WindowEvent::Focused(true) => na_pagina(janela.app_handle(), \"descobrir\"),",
+        ] {
+            assert!(codigo.contains(braco), "{braco}");
+        }
+        // iOS asks for the permission to notify once: only on a page that says notices are served.
+        assert_eq!(codigo.matches("request_permission()").count(), 1);
+        assert!(codigo.contains("webview.eval_with_callback(AVISOS_SERVIDOS_JS, move |r| {"));
     }
 
     fn internal(url: &str) -> bool {

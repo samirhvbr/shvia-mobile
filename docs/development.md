@@ -30,6 +30,7 @@ npm run prova:bump
 npm run prova:icones
 npm run prova:trava
 npm run prova:push
+npm run prova:pagina
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo clippy --all-targets --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
 ```
@@ -41,7 +42,8 @@ expected. The icon check verifies the Shield seal; do not re-seal unexpected
 differences to make it pass. `prova:trava` runs the biometric gate's decision table and
 then the real `biometricGate`, `runLock` and `authOpts` against a fake native plugin;
 `prova:push` evaluates the push-token delivery function (`src-tauri/src/push_token.js`,
-the file Rust embeds) against stand-in page locations. Neither drives a device.
+the file Rust embeds) against stand-in page locations; `prova:pagina` does the same for the
+page script (`src-tauri/src/pagina.js`: lock, cover and links). None drives a device.
 
 CI also runs `cargo deny check advisories` against
 [deny.toml](../src-tauri/deny.toml), whose ignores each carry a reason. With
