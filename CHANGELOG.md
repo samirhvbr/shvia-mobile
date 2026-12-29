@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.18 - The notice of a pending approval has a button to refuse it
+
+ShvIA web can now send the pending approvals of Code to the iPhone, off by default. The owner
+chose to refuse on the notice and approve on the page. The notice has one button, **Negar**:
+iOS asks for the phone to be unlocked, and the app calls the address that came with it, signed
+for that request and that phone. It can only refuse, and no credential is kept in the app. If the
+refusal does not go through, a second notice says so and opens the request.
+
+Checked on Linux with stand-ins for Apple's libraries: the types of the plugin, with a planted
+error as control, and the button itself against a local server (refused, already decided, expired,
+403, an answer that is not JSON, no server, and an address of another site, which is not called).
+**Not built for iOS and not measured on an iPhone**: the steps are in `docs/smoke-test.md`.
+
 ## 0.7.18 - A tapped notice opens its page after the lock, never past it
 
 A tap sent the page to the notice's address right after the app, coming back, had sent it to

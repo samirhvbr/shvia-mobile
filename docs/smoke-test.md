@@ -81,6 +81,18 @@ not prove the lifecycle event reaches the gate.
 With the server not collecting tokens (the default), a fresh install must show no question
 about notifications, at sign-in or in the chat. With it on, the chat asks once.
 
+Pending approval (0.7.18, with the server's switch on). Leave a command waiting in Code for
+45 seconds with the phone locked:
+
+1. The notice shows the project and not the command.
+2. Hold it and tap **Negar**: the phone asks to be unlocked, the notice goes away, and the Code
+   screen applies the refusal within seconds. Repeat with the app closed from the app switcher.
+3. Tap another one with the lock on: Face ID is asked **before** the request appears. Repeat with
+   the app closed, and signed out.
+4. Refuse one that was already decided on the computer: a second notice says so.
+5. Airplane mode, then **Negar**: a second notice says that it was not refused.
+6. Sign out in the app. A new approval does not reach the phone.
+
 On the signed candidate, record permission grant/denial, server registration
 without copying the device token, and controlled delivery in foreground,
 background and terminated states. Test taps when logged in, logged out, locked
