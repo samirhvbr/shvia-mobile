@@ -88,3 +88,6 @@ jobs:
 
       - name: Push token origin at evaluation time
         run: npm run prova:push
+
+      - name: Page script (lock, cover, links)
+        run: npm run prova:pagina

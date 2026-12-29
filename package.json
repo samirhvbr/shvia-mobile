@@ -14,6 +14,7 @@
     "prova:icones": "node scripts/verify-icons.mjs",
     "prova:trava": "node --experimental-strip-types scripts/prova-trava.mjs",
     "prova:push": "node scripts/prova-push.mjs",
+    "prova:pagina": "node scripts/prova-pagina.mjs",
     "icones:selar": "node scripts/verify-icons.mjs --selar"
   },
   "dependencies": {

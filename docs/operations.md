@@ -86,6 +86,7 @@ npm run prova:bump
 npm run prova:icones
 npm run prova:trava
 npm run prova:push
+npm run prova:pagina
 npm run tauri ios build -- --export-method app-store-connect
 ```
 

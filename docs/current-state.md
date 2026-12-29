@@ -79,9 +79,17 @@ state. ShvIA web brings back the text typed and not sent, not the attached files
 tao 0.37.1 emits `Resumed` from `sceneWillEnterForeground` (Android: `onResume`).
 That mapping is read from tao's source; it still needs device evidence on iOS 27.
 
-A file-input click marks the remote page; one resume within ten minutes consumes
-the mark and skips the gate to preserve picker results. This is a heuristic,
-not proof that the resume came from the picker.
+On Android, a file-input click or a «save as» marks the remote page; one resume within
+ten minutes consumes the mark and skips the gate to preserve the result. This is a
+heuristic, not proof that the resume came from that screen. The iPhone opens both inside
+the app, with no resume to spare, and leaves no mark since 0.7.17: until then the mark
+stayed, and the next return could skip Face ID.
+
+Since 0.7.17, with the lock on, a ShvIA page covers itself when the app leaves the screen
+(`Suspended`), so the app switcher shows no conversation. It uncovers when the app is active
+again (`Focused(true)`), or goes to the gate still covered. The page script is
+[pagina.js](../src-tauri/src/pagina.js). With the lock off nothing is covered. The moment the
+system takes its picture is not under the app's control: this needs device evidence.
 
 Limits: declining the initial offer is remembered and no general settings screen
 here re-enables it. Since 0.7.12, with the lock on, biometrics that are unavailable
@@ -104,6 +112,10 @@ pages only `salvar_arquivo`. The bundled origin
 No page receives direct filesystem/dialog permissions or a native
 terminal/local-project bridge. `build.rs` registers both app commands with the
 ACL, and a host test fails if a remote capability grants anything else.
+
+On the iPhone the webview opens no window, so a same-origin link with `target="_blank"`
+opens in the page itself (0.7.17); until then it did nothing, «Aprovações» in the chat
+included. Android's webview already does that.
 
 Internal HTTPS hosts are exactly `ai.shvia.org`, `ia.shvia.org` and
 `ia.blue3.com.br`. Ordinary external links, including `shvia.org`, open in the
