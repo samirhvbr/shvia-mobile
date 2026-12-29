@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.17 - A refused save tells the page why, with a stable code
+
+Too large, a name the app already keeps, and another save window open now start with
+`E_SAVE_SIZE`, `E_SAVE_EXISTS` and `E_SAVE_BUSY`. ShvIA web turns them into words; before, it
+ignored the refusal and said «Baixado». The text after the code is for diagnosis only.
+
 ## 0.7.17 - The app asks for permission to notify only while the server delivers native notices
 
 The question came up on the first page the app opened, the sign-in included, for notices the

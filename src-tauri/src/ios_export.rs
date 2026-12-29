@@ -34,7 +34,7 @@ impl Exporter {
         // The iOS plugin has one pending picker callback. Another export must
         // not replace it while the first sheet still owns its staged file.
         let _active = self.active.try_lock().map_err(|_| {
-            "Outra exportação já está em andamento. Feche o seletor de arquivos e tente novamente."
+            "E_SAVE_BUSY: Outra exportação já está em andamento. Feche o seletor de arquivos e tente novamente."
                 .to_string()
         })?;
         let path = documents.join(name);
@@ -44,7 +44,7 @@ impl Exporter {
             .open(&path)
             .map_err(|e| {
                 if e.kind() == ErrorKind::AlreadyExists {
-                    format!("Já existe um arquivo chamado {name} no armazenamento do app; a exportação foi cancelada para preservá-lo.")
+                    format!("E_SAVE_EXISTS: Já existe um arquivo chamado {name} no armazenamento do app; a exportação foi cancelada para preservá-lo.")
                 } else {
                     e.to_string()
                 }

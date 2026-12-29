@@ -196,7 +196,7 @@ fn decodificar_ate(b64: &str, teto: usize) -> Result<Vec<u8>, String> {
     use base64::Engine as _;
     let b64 = b64.trim();
     if b64.len() > teto / 3 * 4 + 4 {
-        return Err(format!("arquivo maior que {} MB", teto / (1024 * 1024)));
+        return Err(format!("E_SAVE_SIZE: arquivo maior que {} MB", teto / (1024 * 1024)));
     }
     base64::engine::general_purpose::STANDARD
         .decode(b64)
