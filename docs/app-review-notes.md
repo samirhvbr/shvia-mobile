@@ -125,6 +125,10 @@ which is true and worth saying. Only "voice dictation" comes out.
 
 ### 🟡 3. The push promise is a commitment with an unverified last mile
 
+> **29/12/2026.** Since 0.7.17 the app asks for the permission to notify only while the server delivers native notices, and
+> the server's switch is off by default. While it is off, take push notifications out of the Notes and of the listing: the
+> reviewer would look for a question that does not appear.
+
 *"a test notification can be triggered for the demo account on request"* is an
 offer volunteered to someone who can hold us to it inside a review window.
 

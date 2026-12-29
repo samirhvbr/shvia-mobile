@@ -32,8 +32,7 @@ use tauri_plugin_shvia_push::ShviaPushExt;
 /// da página (cold start) ou a página pode recarregar depois do token.
 struct PushToken(Mutex<Option<String>>);
 
-/// Pede a permissão de notificação UMA vez por execução, e só no primeiro
-/// load REMOTO (usuário logado = momento com contexto, não no splash).
+/// Asks for the permission to notify ONCE per run, and only on a page that says notices are served.
 #[cfg(target_os = "ios")]
 struct PushPermissionAsked(AtomicBool);
 
@@ -136,6 +135,11 @@ fn push_token_js(token: &str) -> Option<String> {
         include_str!("push_token.js")
     ))
 }
+
+/// Whether the server delivers native notices to whoever is on this page.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+const AVISOS_SERVIDOS_JS: &str =
+    r#"!!document.querySelector('meta[name="shvia-native-push"][content="on"]')"#;
 
 /// The page's `saveFile` (ADR-005). The ShvIA web already asks `Ponte.tem('saveFile')` before
 /// a download and sends `{name, dataBase64}`: the page holds the authenticated session and reads
@@ -491,19 +495,24 @@ pub fn run() {
                             }
                             let _ = webview.eval(js);
 
-                            // 1º load remoto = usuário chegou ao ShvIA logado:
-                            // hora de pedir a permissão de notificação (com
-                            // contexto, não no splash). `requestPermission`
-                            // BLOQUEIA até o usuário decidir → thread própria.
+                            // Ask for permission to notify only on a page that says the server delivers native notices
+                            // (`shvia-native-push`, on the signed-in chat page while the switch is on). iOS shows the
+                            // question once. Until 0.7.16 it was asked on the first page, the sign-in included, for
+                            // notices nobody sent. `requestPermission` BLOCKS until the person decides, so it has its
+                            // own thread.
                             #[cfg(target_os = "ios")]
                             {
-                                let asked = webview.state::<PushPermissionAsked>();
-                                if !asked.0.swap(true, Ordering::SeqCst) {
-                                    let wv = webview.clone();
-                                    std::thread::spawn(move || {
-                                        let _ = wv.shvia_push().request_permission();
-                                    });
-                                }
+                                let wv = webview.clone();
+                                let _ = webview.eval_with_callback(AVISOS_SERVIDOS_JS, move |r| {
+                                    if r == "true"
+                                        && !wv.state::<PushPermissionAsked>().0.swap(true, Ordering::SeqCst)
+                                    {
+                                        let wv = wv.clone();
+                                        std::thread::spawn(move || {
+                                            let _ = wv.shvia_push().request_permission();
+                                        });
+                                    }
+                                });
                             }
                         }
                     }

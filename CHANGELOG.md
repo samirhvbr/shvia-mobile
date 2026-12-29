@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.17 - The app asks for permission to notify only while the server delivers native notices
+
+The question came up on the first page the app opened, the sign-in included, for notices the
+server does not send: collecting device tokens is off by default. iOS shows it once, so whoever
+said no would not be asked again on the day the notices exist. The app now asks on a page that
+carries `<meta name="shvia-native-push" content="on">`, which ShvIA web puts on the signed-in
+chat page while the switch is on. With an earlier ShvIA web, or with the switch off, it does not
+ask.
+
+The iPhone-only block was type-checked on the host with the plugin call replaced. **Not built
+for iOS, and not measured on an iPhone**: the check is in `docs/smoke-test.md`.
+
 ## 0.7.16 - Close six RustSec advisories in cookie, serde_json, url and zbus
 
 CI stops on advisories published after 0.7.15; `master` stops on them too. Only
