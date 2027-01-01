@@ -1,0 +1,7 @@
+/android/build/
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+/ios/.build/
+/ios/.swiftpm/
+/Cargo.lock

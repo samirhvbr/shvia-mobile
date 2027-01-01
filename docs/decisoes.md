@@ -196,6 +196,9 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
 
 ## ADR-005 — One native command reaches the ShvIA page: save a file
 
+> January 1, 2027 · ADR-006 supersedes the count of commands. The export
+> boundary below still applies to every file download.
+
 - **Date:** 25/09/2026 · **Status:** Accepted (owner decision `mobile-download-caminho`,
   24/09/2026: *"minimal saveFile bridge on both platforms, new ADR"*).
 - **Context:** the page could not download on Android. wry has no download handler there,
@@ -245,48 +248,45 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
 
 ## ADR-006 — Optional recovery of unfinished text on this device
 
-**Proposed · January 1, 2027 · awaiting the owner's decision.** ADR-005 remains in
-force. This build grants the remote page no draft command. A tap can wait in the
-running process as a reference. It carries no draft. The existing Web feature
-can recover text in the same tab's session. Closing the process is outside that guarantee.
+**Policy accepted by the owner on January 1, 2027.** The person can opt in
+on a phone to recover only protected text for up to 24 hours. The default is
+off. No attachments or anonymous conversations qualify. Access is restricted
+to the signed-in owner and the intended conversation.
 
-### Proposed limits
+### Implementation choices
 
-The switch starts off for every installation and account. Keep one revision per
-server, account, organization, project and conversation or random new-composition
-ID. Limit each entry to 64 KiB of UTF-8 text, at most 32 entries per account
-and 24 hours since the last edit. Warn when full. Never truncate, evict a live
-draft silently or extend its lifetime on read. Exclude anonymous chats, file
-contents, filenames, notification payloads, logs and backups. Delivery receipts
-have a separate server clock. A local expiration cannot authorize a resend.
+The new `mobile_draft` command is the only addition to ADR-005's remote
+capability. It is available only on the main window at the configured HTTPS
+Chat origin, with a document nonce. The app exposes neither its storage plugin
+nor a general filesystem API. Navigation invalidates prior document access.
+The native client exchanges a single-use ticket with the same server. Web
+authorizes the account, work group, project and conversation or new composition.
+A server change requires a new authorization and namespace. The ticket carries
+no text. A handle is valid for five minutes in the current document.
 
-### Proposed boundary
+The on-device implementation keeps one entry per authorized scope. A new Chat
+has one pending composition per project. When it gets an ID, migration to an
+empty target is atomic. Maximums of 32 entries and 64 KiB of UTF-8 per text are
+engineering limits, separate from the approved lifetime. No silent truncation
+or eviction. A revision check prevents a late acceptance from removing a newer
+edit. A delivery reference and timestamp let the Web check an uncertain send.
+The file reminder is a boolean. Filenames, file bytes and notifications never
+enter this store. There is no cloud synchronization of this text.
 
-Only an unlocked main window on the configured HTTPS origin could request a
-write, read or conditional deletion of its current draft. The server would have
-to attest the signed-in account and authorized scope with a short-lived proof
-tied to the window and current session. A DOM attribute alone cannot authorize
-a read. No listing, arbitrary paths, cross-origin reads or general storage API.
-A native control could erase all local drafts without returning text to a page.
-A separate decision must authorize the exact bridge contract before changing
-the allowlist. An older app or unavailable proof keeps the current editor open.
+Keys are managed by the OS. [Native storage](storage.md) describes file
+protection, backup exclusions, installation boundaries and error paths.
+Expiry is enforced on access using the device clock. The next vault operation
+purges expired records, including after a process restart. The app cannot run
+a deletion timer while the OS has terminated it. Reading and moving do not
+extend retention. Disabling or signing out deletes the account vault. Clearing
+all text keeps the current opt-in. When the device cannot authorize or save an
+edit, the page reports that failure and keeps the live editor available.
 
-Use a device-bound system key, authenticated encryption, atomic writes and a
-monotonic revision. Discard, successful send and deletion erase the matching
-revision only. Migrate a new composition to its server ID atomically. Erase
-the account on logout, opt-out or revocation, and purge expired entries before
-unlocking reads. Offer a comparison before replacing an active edit.
+### Acceptance
 
-### Acceptance matrix for a future implementation
-
-| Situation | Expected outcome |
-|---|---|
-| Account or server changes, expired proof, anonymous chat | No old content becomes visible. Reauthorize each scope. |
-| Android restore or phone transfer | Private app state is excluded. Test both cloud and direct transfer on devices. |
-| iOS reinstall or restore | Keep protected files out of backups. Use complete file protection and a device-only unlocked key. Bind it to an installation nonce so a surviving Keychain item alone cannot recover text. |
-| Interrupted write, locked device, full disk or key loss | Preserve the live editor and explain why recovery is unavailable. Never fall back to plaintext storage. |
-| Two edits, late receipt, deletion or expiry | A late receipt for the first edit cannot clear the second. A stale write cannot recreate a removed entry. |
-
-The Android manifest already opts out of backup and transfer for this build.
-These settings need physical validation. The remaining rows are acceptance
-criteria for a future capability. No durable text store is present in this change.
+Exercise a cold start after an edit, an expired entry, a reinstalled application,
+a restored backup, the same phone with two accounts, sign-out during a write,
+a revoked session and a move between projects. Confirm that a key or storage
+failure leaves no plaintext fallback and an older send receipt cannot delete a
+newer draft. The server's delivery deduplication clock is independent of the
+draft lifetime. Physical checks are tracked separately from host tests.

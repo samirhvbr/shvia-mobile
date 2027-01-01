@@ -88,6 +88,11 @@ jobs:
       - name: APK de depuração
         run: npx tauri android build --debug --target aarch64 --apk
 
+      # Reuse the Rust library already built by the Tauri CLI above.
+      - name: Check picker returns and draft encryption
+        working-directory: src-tauri/gen/android
+        run: ./gradlew :app:testUniversalDebugUnitTest :tauri-plugin-shvia-drafts:testDebugUnitTest -x rustBuildArm64Debug
+
       # The point of the job. The unit test reads the manifest SOURCE; this reads the manifest that
       # ended up INSIDE the APK, after Gradle merged the plugins' own manifests into it. A
       # permission that never reaches the APK is exactly the defect that went unseen.

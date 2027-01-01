@@ -106,15 +106,26 @@ app lets the person in, by the owner's decision of 27/10/2026. The decision is
 `src/trava.ts`, checked by `npm run prova:trava`. Device acceptance on iOS and
 Android is still required.
 
+## Optional recovery in Chat
+
+Since 0.9.0, a person can enable [protected text recovery](storage.md) for this
+account on this installation. It starts off. The app accepts text, a missing-file
+indicator and the original delivery reference for an uncertain send. It keeps no
+attachment names or bytes. The account and conversation are authorized separately
+from the editor. The same Chat can review a pending approval and return to the
+editor without closing its document. A phone that closes the app can recover
+eligible text on the next authorized open, for up to 24 hours. The Web page
+must check the original send receipt before offering to repeat a question.
+
 ## Native commands, navigation and downloads
 
 [Capabilities](../src-tauri/capabilities/servidor-shvia.json) grant remote ShvIA
-pages only `salvar_arquivo`. The bundled origin
+pages `salvar_arquivo` and the scoped `mobile_draft` command. The bundled origin
 ([default](../src-tauri/capabilities/default.json) and
 [mobile](../src-tauri/capabilities/mobile.json) capabilities) gets `core:default`,
 `opener:default`, `trava_biometrica` and, on iOS/Android, `biometric:default`.
 No page receives direct filesystem/dialog permissions or a native
-terminal/local-project bridge. `build.rs` registers both app commands with the
+terminal/local-project bridge. `build.rs` registers the three app commands with the
 ACL, and a host test fails if a remote capability grants anything else.
 
 On the iPhone the webview opens no window, so a same-origin link with `target="_blank"`

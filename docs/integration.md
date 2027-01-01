@@ -103,3 +103,28 @@ project layout and touch controls largely belong to Web. Report both shell and
 Web versions so failures reach the right repository: inside the app, Web's top
 bar shows `v<web version> · app <shell version>`, and the splash shows the shell
 version alone.
+
+## Chat recovery contract in 0.9.0
+
+The Web implementation belongs to [shvia-web #1301](https://github.com/samirhvbr/shvia-web/pull/1301).
+On a main-window Chat load, `__shviaDraftsVersion` suppresses the legacy
+Chat handoff to session storage. At page readiness `shvia:drafts-ready`
+announces `window.shviaDrafts.version === 1`. Older clients retain the Web
+behavior. A missing bridge grants no durable recovery.
+
+`call({op: "open", ticket, owner})` redeems a single-use ticket within
+60 seconds at the same server. The response identifies the owner as a decimal
+string. The app checks that identity and retains the two opaque keys locally.
+A valid open returns a five-minute handle for this document, the opt-in state
+and the revision and draft of this scope, if any. Only Chat can use the
+handle. No central listing of saved text exists.
+
+- `enable` begins saving for this account. `disable` erases it. `clear`
+  erases its drafts and retains the choice.
+- `write` and `remove` require the last revision or null for an empty slot.
+  `move` takes a second authorized handle and requires the target to be empty.
+- `forget` deletes the specified scope. `logout` revokes account recovery using
+  a fresh ticket or a matching identity already authorized in this process.
+- `expired` requires a new authorization. `conflict` requires a fresh read and
+  comparison. `disabled`, `limit` and `unavailable` never permit a plaintext
+  fallback. [Storage and device checks](storage.md) cover both platforms.

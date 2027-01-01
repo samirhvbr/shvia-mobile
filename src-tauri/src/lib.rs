@@ -5,10 +5,8 @@
 //! ShvIA hospedado (`https://ai.shvia.org`). A partir daí a UI é o próprio
 //! Blade do ShvIA — "mesmas funções" (espelha a postura do SHVIA-DESKTOP).
 //!
-//! Postura de menor privilégio: o servidor é a fonte da verdade; o cliente não
-//! abre banco nem guarda segredo. **One native command reaches the remote page**, and
-//! only on the ShvIA hosts: `salvar_arquivo`, the page's download (ADR-005). It takes
-//! bytes and a name, never a path, and the system dialog decides where they go.
+//! The remote Chat can export a file (ADR-005) and request scoped draft recovery
+//! (ADR-006). No raw storage, platform key or native plugin is exposed to a page.
 //!
 //! **Mobile-only:** sem menu / multi-janela / geometria de janela (isso é
 //! desktop). A leitura em voz (TTS) usa o `speechSynthesis` nativo do WebView
@@ -22,6 +20,11 @@ use tauri_plugin_opener::OpenerExt;
 
 #[cfg(any(target_os = "ios", test))]
 mod ios_export;
+
+#[cfg(any(mobile, test))]
+mod drafts;
+#[cfg(mobile)]
+mod draft_bridge;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "ios")]
@@ -93,8 +96,7 @@ fn offer_approval_tap<R: tauri::Runtime>(app: &tauri::AppHandle<R>, tap: approva
 }
 
 /// Called by the local shell only. The `default` capability (local pages) allows it; the
-/// `servidor-shvia` capability, the only one with `remote` URLs, allows `salvar_arquivo`
-/// and nothing else, so the ShvIA page cannot reach this (ADR-005).
+/// remote capability only grants file export and scoped drafts (ADR-005 and ADR-006).
 #[tauri::command]
 fn trava_biometrica(ligada: bool, trava: tauri::State<'_, TravaLigada>) {
     trava.0.store(ligada, Ordering::SeqCst);
@@ -473,13 +475,12 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init());
 
-    // Biometria (M3/ADR-002): plugin **mobile-only** — o crate é `#![cfg(mobile)]`
-    // e nem existe no host (por isso o registro fica atrás de `#[cfg(mobile)]`).
-    // Expõe `authenticate`/`status` à página LOCAL (`src/`), que faz o gate Face
-    // ID antes de navegar pro ShvIA remoto. A página remota segue sem acesso nativo.
+    // Biometric authentication belongs to the bundled page. Only Rust can call the draft plugin.
     #[cfg(mobile)]
     {
-        builder = builder.plugin(tauri_plugin_biometric::init());
+        builder = builder.plugin(tauri_plugin_biometric::init())
+            .plugin(tauri_plugin_shvia_drafts::init())
+            .manage(draft_bridge::State::default());
     }
 
     // Push (M3/ADR-002): plugin interno iOS-only. O token do APNs sobe do
@@ -491,8 +492,14 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_shvia_push::init());
     }
 
+    #[cfg(mobile)]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        trava_biometrica, salvar_arquivo, draft_bridge::mobile_draft
+    ]);
+    #[cfg(not(mobile))]
+    let builder = builder.invoke_handler(tauri::generate_handler![trava_biometrica, salvar_arquivo]);
+
     builder
-        .invoke_handler(tauri::generate_handler![trava_biometrica, salvar_arquivo])
         .on_window_event(|janela, evento| {
             // Mobile only: `Resumed` is Android's `onResume` and iOS's `sceneWillEnterForeground`
             // (the app declares the scene manifest, and tao 0.37.1 raises `Resumed` from that
@@ -500,6 +507,12 @@ pub fn run() {
             // without scenes). The Face ID prompt itself does not fire it.
             #[cfg(mobile)]
             {
+                let drafts = janela.state::<draft_bridge::State>();
+                if matches!(evento, tauri::WindowEvent::Suspended) {
+                    drafts.cover(true);
+                } else if matches!(evento, tauri::WindowEvent::Focused(true)) {
+                    drafts.cover(false);
+                }
                 match evento {
                     tauri::WindowEvent::Suspended => cobrir(janela.app_handle()),
                     tauri::WindowEvent::Resumed => retravar(janela.app_handle()),
@@ -526,8 +539,12 @@ pub fn run() {
             app.manage(NotificationPermission::default());
 
             let handle = app.handle().clone();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("ShvIA")
+            let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            // The Web page must know before its first input handler that a protected adapter exists.
+            // This early marker grants no native command and carries no account data.
+            #[cfg(mobile)]
+            let main = main.initialization_script(draft_bridge::marker());
+            main.title("ShvIA")
                 .on_navigation(move |url| {
                     if is_internal(url) || e_login_do_github(url) || e_quadro_da_pagina(url) {
                         return true;
@@ -542,6 +559,10 @@ pub fn run() {
                 // Também expõe a versão da casca (`window.__shviaShellVersion`)
                 // para o ShvIA web poder exibi-la junto da versão do servidor.
                 .on_page_load(|webview, payload| {
+                    #[cfg(mobile)]
+                    if let PageLoadEvent::Started = payload.event() {
+                        webview.state::<draft_bridge::State>().navigate();
+                    }
                     if let PageLoadEvent::Finished = payload.event() {
                         let host = payload.url().host_str().unwrap_or_default().to_owned();
                         if host == "localhost" || host == "tauri.localhost" {
@@ -560,6 +581,10 @@ pub fn run() {
                                 PONTE_SALVAR_JS
                             );
                             let _ = webview.eval(js);
+                            #[cfg(mobile)]
+                            if let Some(script) = webview.state::<draft_bridge::State>().script(payload.url()) {
+                                let _ = webview.eval(script);
+                            }
                             #[cfg(target_os = "ios")]
                             offer_approval_taps(webview.app_handle());
 
@@ -750,11 +775,10 @@ mod tests {
         );
     }
 
-    /// ADR-005's fence, read from the capability files the build uses: exactly one capability
-    /// has remote URLs, they are the ShvIA hosts, and it grants `salvar_arquivo` and nothing
-    /// else. No capability grants a `dialog:` or `fs:` permission to any page.
+    /// The sole remote capability grants only ADR-005 and ADR-006 on main.
+    /// Both native storage and the system dialog remain private to Rust.
     #[test]
-    fn so_o_servidor_alcanca_o_salvar_e_nada_mais() {
+    fn only_the_main_shvia_window_gets_export_and_scoped_drafts() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
         let mut remotas = Vec::new();
         for entrada in std::fs::read_dir(&dir).expect("capabilities/") {
@@ -764,7 +788,7 @@ mod tests {
             for p in cap["permissions"].as_array().expect("permissions") {
                 let p = p.as_str().unwrap_or_default();
                 assert!(
-                    !p.starts_with("dialog:") && !p.starts_with("fs:"),
+                    !p.starts_with("dialog:") && !p.starts_with("fs:") && !p.starts_with("shvia-drafts:"),
                     "{} grants {p} to a page",
                     caminho.display()
                 );
@@ -784,7 +808,8 @@ mod tests {
             .collect();
         let esperadas: Vec<String> = SERVER_HOSTS.iter().map(|h| format!("https://{h}/*")).collect();
         assert_eq!(urls, esperadas, "the remote URLs drifted from SERVER_HOSTS");
-        assert_eq!(cap["permissions"], serde_json::json!(["allow-salvar-arquivo"]));
+        assert_eq!(cap["windows"], serde_json::json!(["main"]));
+        assert_eq!(cap["permissions"], serde_json::json!(["allow-salvar-arquivo", "allow-mobile-draft"]));
     }
 
     /// GitHub's sign-in, consent and two-factor steps stay in the app, so the OAuth round

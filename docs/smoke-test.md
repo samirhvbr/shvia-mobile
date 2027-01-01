@@ -135,3 +135,23 @@ See [Integration](integration.md).
 
 Keep evidence dated by build/platform. Historical [roadmap](../.continue/escopo-mobile.md)
 and [publication](testflight-checklist.md) checkboxes do not close this candidate.
+
+## Protected Chat drafts in 0.9.0
+
+Use the paired Web build and two synthetic accounts. Repeat on each platform
+after a clean install and after upgrading from a version without this bridge.
+
+1. Check that recovery starts off and that an anonymous conversation has no saved
+   text. Turn on recovery for account A. Write text in two conversations and a
+   new Chat, each with its own content. Attach a photo to the first.
+2. Wait for the save confirmation, lock and open a pending approval. Return to
+   the same live document. Check the text and file. Terminate the process and
+   reopen. Authorize the same account. The correct text is available to compare.
+   A lost attachment must be selected again.
+3. Disconnect before and after admission. Verify that a recovered send checks
+   the original receipt. A delayed acceptance must leave the next edit intact.
+   Repeat with the first question in a new Chat.
+4. Switch to B, return to A, delete a conversation, clear drafts, disable and
+   sign out. Check the other account's isolation and the results after another
+   restart. Test a failed save, an unavailable key, 24-hour expiry and a
+   restored backup as listed in [Storage](storage.md).

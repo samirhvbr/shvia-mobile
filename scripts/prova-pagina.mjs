@@ -201,4 +201,37 @@ caso("Android opens those links by itself", () => {
 caso("loaded twice, it is one", () => {
   const p = pagina(true); const antes = p.ouvintes.length; vm.runInNewContext(`(${source})(true)`, { window: { __shviaCasca: p.casca }, document: null, location: null }); assert.equal(p.ouvintes.length, antes);
 });
+// The adapter exists only for a signed-in top-level Chat document.
+const draftBridge = readFileSync(new URL("../src-tauri/src/draft_bridge.js", import.meta.url), "utf8");
+const origin = "https://ai.shvia.org";
+for (const [example, site, path, owner, main, eligible] of [
+  ["signed-in Chat", origin, "/chat", "7", true, true],
+  ["signed-out Chat", origin, "/chat", "", true, false],
+  ["external page", "https://example.org", "/chat", "7", true, false],
+  ["frame", origin, "/chat", "7", false, false],
+  ["sign-in", origin, "/login", "7", true, false],
+  ["standalone decision", origin, "/aprovacoes", "7", true, false],
+]) {
+  caso("protected drafts on " + example, () => {
+    const calls = [], events = [];
+    const window = { __TAURI_INTERNALS__: { invoke: (op, body) => calls.push([op, body]) },
+      dispatchEvent: event => events.push(event.type) };
+    window.top = main ? window : {};
+    const document = { body: { dataset: { chatOwner: owner } } };
+    vm.runInNewContext(`(${draftBridge})("${origin}","page-id")`, {
+      window, document, location: { origin: site, pathname: path }, Event,
+    });
+    assert.equal(!!window.shviaDrafts, eligible);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(events, eligible ? ["shvia:drafts-ready"] : []);
+    if (eligible) {
+      assert.equal(window.shviaDrafts.version, 1);
+      assert.ok(Object.isFrozen(window.shviaDrafts));
+      window.shviaDrafts.call({ op: "clear", handle: "ephemeral" });
+      assert.equal(calls[0][0], "mobile_draft");
+      assert.equal(calls[0][1].documentId, "page-id");
+      assert.equal(calls[0][1].request.handle, "ephemeral");
+    }
+  });
+}
 console.log(`✓ page script: ${casos} cases`);

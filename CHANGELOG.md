@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0 - Offer protected recovery of unfinished Chat text on this phone
+
+- Recovery starts off. An opted-in account can recover its own unfinished text for up to 24 hours after a restart. Anonymous chats, attachment contents and filenames never enter the protected store.
+- The signed-in page can request a short-lived scope for one conversation. The app verifies it with the same server before opening that scope. A late delivery receipt cannot erase a newer edit.
+- Disabling recovery, signing out or clearing all drafts can remove saved text. A device storage or permission failure keeps the editor usable and never falls back to persistent plaintext.
+- Update the host D-Bus dependency to zbus 5.19.3 for the advisory check.
+
 ## 0.8.0 - Keep Chat open during phone approvals and ask before enabling iPhone notices
 
 - Approval taps wait for the lock and the signed-in page. A compatible Chat can review the request without losing its composer. A receipt for a tap never means a decision was made.

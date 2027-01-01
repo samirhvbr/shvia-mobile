@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "servidor-shvia",
-  "description": "The ShvIA page's download (ADR-005): salvar_arquivo, and nothing else, on the three ShvIA hosts (SERVER_HOSTS in src/lib.rs, same order). The only capability with remote URLs.",
+  "description": "Allow file export and the scoped draft command on the main ShvIA page (ADR-005 and ADR-006).",
   "platforms": [
     "iOS",
     "android"
@@ -17,6 +17,7 @@
     ]
   },
   "permissions": [
-    "allow-salvar-arquivo"
+    "allow-salvar-arquivo",
+    "allow-mobile-draft"
   ]
 }
