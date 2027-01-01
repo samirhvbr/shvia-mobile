@@ -136,7 +136,7 @@ See [Integration](integration.md).
 Keep evidence dated by build/platform. Historical [roadmap](../.continue/escopo-mobile.md)
 and [publication](testflight-checklist.md) checkboxes do not close this candidate.
 
-## Protected Chat drafts in 0.9.0
+## Protected Chat drafts since 0.9.0
 
 Use the paired Web build and two synthetic accounts. Repeat on each platform
 after a clean install and after upgrading from a version without this bridge.
@@ -150,7 +150,12 @@ after a clean install and after upgrading from a version without this bridge.
    A lost attachment must be selected again.
 3. Disconnect before and after admission. Verify that a recovered send checks
    the original receipt. A delayed acceptance must leave the next edit intact.
-   Repeat with the first question in a new Chat.
+   Repeat with the first question in a new Chat. With 0.10.0, leave one
+   saved draft under Compare, send a different question and terminate the
+   app before the response headers. On reopening, verify the request ID is
+   checked without losing the saved draft. Also wait five minutes before
+   typing a final edit and immediately switching conversations. Reopen the
+   original conversation and verify the final edit.
 4. Switch to B, return to A, delete a conversation, clear drafts, disable and
    sign out. Check the other account's isolation and the results after another
    restart. Test a failed save, an unavailable key, 24-hour expiry and a

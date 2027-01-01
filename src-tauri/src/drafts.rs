@@ -37,12 +37,12 @@ pub(super) struct Draft {
 }
 
 impl Draft {
-    fn validate(&self) -> Result<()> {
+    fn validate(&self, slot: Slot) -> Result<()> {
         if self.text.trim().is_empty() || self.text.len() > TEXT_LIMIT {
             return Err("limit");
         }
         match (&self.request_id, self.sent_at) {
-            (None, None) => Ok(()),
+            (None, None) if slot == Slot::Editor => Ok(()),
             (Some(id), Some(sent)) if sent > 0 && id.len() == 36 && Uuid::parse_str(id).is_ok() => {
                 Ok(())
             }
@@ -57,6 +57,9 @@ pub(super) enum Request {
     Open {
         ticket: String,
         owner: String,
+    },
+    Pending {
+        handle: String,
     },
     Enable {
         handle: String,
@@ -186,9 +189,27 @@ impl Vault {
     }
 }
 
+// Preserve the original editor key for existing vaults. A server scope is
+// always hexadecimal, so it cannot alias the pending send for any scope.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Editor,
+    Pending,
+}
+
+impl Slot {
+    fn key(self, scope: &str) -> String {
+        match self {
+            Self::Editor => scope.to_owned(),
+            Self::Pending => format!("pending:{scope}"),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Permit {
     grant: Grant,
+    slot: Slot,
     document: String,
     origin: String,
     issued: Instant,
@@ -201,6 +222,23 @@ pub(super) struct Book {
 }
 
 impl Book {
+    fn issue(&mut self, permit: Permit, preserve: Option<&str>) -> String {
+        if self.permits.len() >= 128 {
+            let oldest = self
+                .permits
+                .iter()
+                .filter(|(id, _)| Some(id.as_str()) != preserve)
+                .min_by_key(|(_, p)| p.issued)
+                .map(|(id, _)| id.clone());
+            if let Some(id) = oldest {
+                self.permits.remove(&id);
+            }
+        }
+        let handle = Uuid::new_v4().to_string();
+        self.permits.insert(handle.clone(), permit);
+        handle
+    }
+
     pub(super) fn apply(
         &mut self,
         request: Request,
@@ -215,13 +253,15 @@ impl Book {
             p.document == document && p.origin == origin && p.issued.elapsed() < LEASE
         });
         let mut handle = String::new();
+        let mut slot = Slot::Editor;
         let mut current = match &request {
             Open { .. } | Forget { handle: None, .. } => grant.ok_or("expired")?,
             Logout { owner, .. } => grant
                 .or_else(|| self.last.get(origin).cloned())
                 .filter(|g| &g.owner == owner)
                 .ok_or("expired")?,
-            Enable { handle: h }
+            Pending { handle: h }
+            | Enable { handle: h }
             | Disable { handle: h }
             | Clear { handle: h }
             | Write { handle: h, .. }
@@ -230,8 +270,13 @@ impl Book {
             | Forget {
                 handle: Some(h), ..
             } => {
+                let permit = self.permits.get(h).ok_or("expired")?;
+                slot = permit.slot;
+                if slot == Slot::Pending && !matches!(request, Write { .. } | Remove { .. }) {
+                    return Err("expired");
+                }
                 handle = h.clone();
-                self.permits.get(h).ok_or("expired")?.grant.clone()
+                permit.grant.clone()
             }
         };
         let account = current.account.clone();
@@ -251,28 +296,28 @@ impl Book {
         let mut dirty = false;
         match request {
             Open { .. } => {
-                if self.permits.len() >= 128 {
-                    let oldest = self
-                        .permits
-                        .iter()
-                        .min_by_key(|(_, p)| p.issued)
-                        .map(|(id, _)| id.clone());
-                    if let Some(id) = oldest {
-                        self.permits.remove(&id);
-                    }
-                }
                 self.permits.retain(|_, p| p.grant.account == account);
                 self.last.insert(origin.to_owned(), current.clone());
-                handle = Uuid::new_v4().to_string();
-                self.permits.insert(
-                    handle.clone(),
+                handle = self.issue(
                     Permit {
                         grant: current.clone(),
+                        slot: Slot::Editor,
                         document: document.into(),
                         origin: origin.into(),
                         issued: Instant::now(),
                     },
+                    None,
                 );
+            }
+            Pending { .. } => {
+                // Clone the original issue time, even after a slow storage read.
+                let mut permit = self.permits.get(&handle).ok_or("expired")?.clone();
+                if permit.issued.elapsed() >= LEASE {
+                    return Err("expired");
+                }
+                slot = Slot::Pending;
+                permit.slot = slot;
+                handle = self.issue(permit, Some(&handle));
             }
             Enable { .. } => {
                 if vault.is_none() {
@@ -289,25 +334,30 @@ impl Book {
             }
             Forget { .. } => {
                 if let Some(v) = vault.as_mut() {
-                    dirty = v.entries.remove(&current.scope).is_some();
+                    let count = v.entries.len();
+                    v.entries.remove(&current.scope);
+                    v.entries.remove(&Slot::Pending.key(&current.scope));
+                    dirty = v.entries.len() != count;
                 }
-                self.permits.retain(|_, p| p.grant.scope != current.scope);
+                self.permits
+                    .retain(|_, p| p.grant.account != account || p.grant.scope != current.scope);
             }
             Write { ref revision, .. }
             | Remove { ref revision, .. }
             | Move { ref revision, .. } => {
                 let v = vault.as_mut().ok_or("disabled")?;
-                if v.entries.get(&current.scope).map(|e| &e.revision) != revision.as_ref() {
+                let key = slot.key(&current.scope);
+                if v.entries.get(&key).map(|e| &e.revision) != revision.as_ref() {
                     return Err("conflict");
                 }
                 match request {
                     Write { draft, .. } => {
-                        draft.validate()?;
+                        draft.validate(slot)?;
                         if revision.is_none() && v.entries.len() >= LIMIT {
                             return Err("limit");
                         }
                         v.entries.insert(
-                            current.scope.clone(),
+                            key,
                             Entry {
                                 saved: now,
                                 revision: Uuid::new_v4().to_string(),
@@ -316,7 +366,13 @@ impl Book {
                         );
                     }
                     Move { target, .. } => {
-                        let to = self.permits.get(&target).ok_or("expired")?.grant.clone();
+                        let to = self
+                            .permits
+                            .get(&target)
+                            .filter(|p| p.slot == Slot::Editor)
+                            .ok_or("expired")?
+                            .grant
+                            .clone();
                         if to.account != account || to.owner != current.owner {
                             return Err("expired");
                         }
@@ -326,14 +382,16 @@ impl Book {
                         let mut entry = v.entries.remove(&current.scope).ok_or("conflict")?;
                         entry.revision = Uuid::new_v4().to_string();
                         v.entries.insert(to.scope.clone(), entry);
-                        self.permits.retain(|_, p| p.grant.scope != current.scope);
+                        self.permits
+                            .retain(|_, p| p.slot != slot || p.grant.scope != current.scope);
                         handle = target;
                         current = to;
                     }
                     Remove { .. } => {
-                        v.entries.remove(&current.scope);
-                        self.permits
-                            .retain(|key, p| key == &handle || p.grant.scope != current.scope);
+                        v.entries.remove(&key);
+                        self.permits.retain(|id, p| {
+                            id == &handle || p.slot != slot || p.grant.scope != current.scope
+                        });
                     }
                     _ => unreachable!(),
                 }
@@ -344,7 +402,9 @@ impl Book {
         if dirty {
             vault.as_ref().ok_or("disabled")?.save(storage, &account)?;
         }
-        let entry = vault.as_ref().and_then(|v| v.entries.get(&current.scope));
+        let entry = vault
+            .as_ref()
+            .and_then(|v| v.entries.get(&slot.key(&current.scope)));
         Ok(Reply {
             handle,
             enabled: vault.is_some(),
@@ -407,10 +467,22 @@ mod tests {
             self.book.apply(op, grant, SITE, "doc", now, &self.storage)
         }
         fn call(&mut self, json: serde_json::Value) -> Result<Reply> {
+            self.call_at(json, START)
+        }
+        fn call_at(&mut self, json: serde_json::Value, now: u64) -> Result<Reply> {
             let op = serde_json::from_value::<Request>(json).unwrap();
             let grant = op.exchange(|_| panic!())?;
-            self.book
-                .apply(op, grant, SITE, "doc", START, &self.storage)
+            self.book.apply(op, grant, SITE, "doc", now, &self.storage)
+        }
+        fn pending(&mut self, main: &str) -> Result<Reply> {
+            self.call(json!({"op":"pending","handle":main}))
+        }
+        fn record_send(&mut self, handle: &str, id: &str, now: u64) -> Result<Reply> {
+            self.call_at(
+                json!({"op":"write","handle":handle,"revision":null,
+                "draft":{"text":"sent text","requestId":id,"sentAt":now}}),
+                now,
+            )
         }
         fn enable(&mut self) -> String {
             let page = self.open(1, 1, START).unwrap();
@@ -422,6 +494,241 @@ mod tests {
         }
         fn write(&mut self, handle: &str, revision: Option<&str>, text: &str) -> Result<Reply> {
             self.call(json!({"op":"write","handle":handle,"revision":revision,"draft":{"text":text,"hasFiles":true,"requestId":null,"sentAt":null}}))
+        }
+    }
+
+    #[test]
+    fn an_uncertain_send_and_an_edit_survive_restart_and_independent_removal() {
+        let mut c = Client::default();
+        let main = c.enable();
+        let first = c.write(&main, None, "comparing").unwrap().revision;
+        let pending = c.pending(&main).unwrap();
+        assert!(pending.enabled && pending.draft.is_none() && pending.revision.is_none());
+        assert_ne!(pending.handle, main);
+        let id = Uuid::new_v4().to_string();
+        let sent = c.record_send(&pending.handle, &id, START).unwrap();
+        let edit = c.write(&main, first.as_deref(), "newer").unwrap();
+        assert_eq!(
+            c.record_send(&pending.handle, &id, START).err(),
+            Some("conflict")
+        );
+        assert_eq!(
+            c.call(json!({"op":"remove","handle":pending.handle,"revision":edit.revision}))
+                .err(),
+            Some("conflict")
+        );
+
+        c.book = Book::default();
+        let main = c.open(1, 1, START).unwrap();
+        let pending = c.pending(&main.handle).unwrap();
+        assert_eq!(pending.revision, sent.revision);
+        let receipt = pending.draft.unwrap();
+        assert_eq!(receipt.request_id.as_deref(), Some(id.as_str()));
+        assert_eq!(receipt.sent_at, Some(START));
+        assert_eq!(main.draft.unwrap().text, "newer");
+        c.call(json!({"op":"remove","handle":pending.handle,"revision":sent.revision}))
+            .unwrap();
+        assert_eq!(c.open(1, 1, START).unwrap().revision, edit.revision);
+        let again = c.record_send(&pending.handle, &id, START).unwrap();
+        c.call(json!({"op":"remove","handle":main.handle,"revision":edit.revision}))
+            .unwrap();
+        assert!(c.open(1, 1, START).unwrap().draft.is_none());
+        assert_eq!(c.pending(&main.handle).unwrap().revision, again.revision);
+        assert_eq!(
+            c.call(json!({"op":"remove","handle":pending.handle,"revision":sent.revision}))
+                .err(),
+            Some("conflict")
+        );
+    }
+
+    #[test]
+    fn a_pending_handle_only_accepts_delivery_records_and_cannot_control_the_editor() {
+        let mut c = Client::default();
+        let main = c.enable();
+        let editor = c.write(&main, None, "kept").unwrap();
+        let pending = c.pending(&main).unwrap().handle;
+        let id = Uuid::new_v4().to_string();
+        assert_eq!(
+            c.write(&pending, None, "text only").err(),
+            Some("unavailable")
+        );
+        for invalid in [
+            json!({"requestId":id}),
+            json!({"sentAt":START}),
+            json!({"requestId":"invalid","sentAt":START}),
+            json!({"requestId":id,"sentAt":0}),
+        ] {
+            let mut draft = invalid;
+            draft["text"] = json!("attempt");
+            assert_eq!(
+                c.call(json!({"op":"write","handle":pending,"draft":draft}))
+                    .err(),
+                Some("unavailable")
+            );
+        }
+        let receipt = c.record_send(&pending, &id, START).unwrap();
+        for op in ["pending", "enable", "disable", "clear", "forget"] {
+            assert_eq!(
+                c.call(json!({"op":op,"handle":pending})).err(),
+                Some("expired")
+            );
+        }
+        let target = c.open(1, 2, START).unwrap().handle;
+        for op in [
+            json!({"op":"move","handle":main,"revision":editor.revision,"target":pending}),
+            json!({"op":"move","handle":pending,"revision":receipt.revision,"target":target}),
+        ] {
+            assert_eq!(c.call(op).err(), Some("expired"));
+        }
+        let moved = c
+            .call(json!({"op":"move","handle":main,"revision":editor.revision,"target":target}))
+            .unwrap();
+        assert_eq!(moved.draft.unwrap().text, "kept");
+        assert!(c.pending(&target).unwrap().draft.is_none());
+        let original = c.open(1, 1, START).unwrap().handle;
+        assert_eq!(c.pending(&original).unwrap().revision, receipt.revision);
+        c.call(json!({"op":"remove","handle":pending,"revision":receipt.revision}))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_pending_handle_inherits_opt_in_document_and_deadline_without_a_ticket() {
+        let mut c = Client::default();
+        let main = c.open(1, 1, START).unwrap().handle;
+        let pending = c.pending(&main).unwrap();
+        assert!(!pending.enabled);
+        assert_eq!(
+            c.record_send(&pending.handle, &Uuid::new_v4().to_string(), START)
+                .err(),
+            Some("disabled")
+        );
+        assert!(c.storage.files.borrow().is_empty());
+        assert!(serde_json::from_value::<Request>(
+            json!({"op":"pending","handle":main,"ticket":"a".repeat(64)})
+        )
+        .is_err());
+        c.book.permits.get_mut(&main).unwrap().issued -= Duration::from_secs(270);
+        for _ in 0..130 {
+            let next = c.pending(&main).unwrap();
+            assert_eq!(
+                c.book.permits[&next.handle].issued,
+                c.book.permits[&main].issued
+            );
+        }
+        assert_eq!(c.book.permits.len(), 128);
+        let secondary = c.pending(&main).unwrap().handle;
+        c.book.permits.get_mut(&main).unwrap().issued -= LEASE;
+        assert_eq!(c.pending(&main).err(), Some("expired"));
+        assert_eq!(
+            c.book
+                .apply(
+                    Request::Remove {
+                        handle: secondary,
+                        revision: None
+                    },
+                    None,
+                    SITE,
+                    "another",
+                    START,
+                    &c.storage
+                )
+                .err(),
+            Some("expired")
+        );
+    }
+
+    #[test]
+    fn forgetting_by_main_handle_or_ticket_invalidates_both_slots_of_one_scope() {
+        for by_ticket in [false, true] {
+            let mut c = Client::default();
+            let main = c.enable();
+            c.write(&main, None, "editor").unwrap();
+            let pending = c.pending(&main).unwrap().handle;
+            c.record_send(&pending, &Uuid::new_v4().to_string(), START)
+                .unwrap();
+            let alias = c.pending(&main).unwrap().handle;
+            let other = c.open(1, 2, START).unwrap().handle;
+            let other_pending = c.pending(&other).unwrap().handle;
+            let id = Uuid::new_v4().to_string();
+            c.record_send(&other_pending, &id, START).unwrap();
+            if by_ticket {
+                let op = Request::Forget {
+                    handle: None,
+                    ticket: Some("b".repeat(64)),
+                    owner: Some("1".into()),
+                };
+                let grant = op.exchange(|_| Ok(json!({"owner":"1","account":format!("{:064x}",1),"scope":format!("{:064x}",1)}).to_string())).unwrap();
+                c.book
+                    .apply(op, grant, SITE, "doc", START, &c.storage)
+                    .unwrap();
+            } else {
+                c.call(json!({"op":"forget","handle":main})).unwrap();
+            }
+            assert_eq!(c.pending(&main).err(), Some("expired"));
+            for stale in [pending, alias] {
+                assert_eq!(c.record_send(&stale, &id, START).err(), Some("expired"));
+            }
+            let fresh = c.open(1, 1, START).unwrap();
+            assert!(fresh.draft.is_none() && c.pending(&fresh.handle).unwrap().draft.is_none());
+            assert_eq!(
+                c.pending(&other).unwrap().draft.unwrap().request_id,
+                Some(id)
+            );
+        }
+    }
+
+    #[test]
+    fn both_slots_use_capacity_and_expire_independently() {
+        let mut c = Client::default();
+        let main = c.enable();
+        c.write(&main, None, "first").unwrap();
+        for n in 2..LIMIT {
+            let handle = c.open(1, n as u64, START).unwrap().handle;
+            c.write(&handle, None, "other").unwrap();
+        }
+        let pending = c.pending(&main).unwrap().handle;
+        let id = Uuid::new_v4().to_string();
+        c.record_send(&pending, &id, START + 1).unwrap();
+        let next = c.open(1, 33, START + 1).unwrap().handle;
+        assert_eq!(
+            c.call_at(
+                json!({"op":"write","handle":next,"draft":{"text":"too many"}}),
+                START + 1
+            )
+            .err(),
+            Some("limit")
+        );
+        assert!(c.open(1, 1, START + DAY).unwrap().draft.is_none());
+        let lookup = json!({"op":"pending","handle":main});
+        assert_eq!(
+            c.call_at(lookup.clone(), START + DAY)
+                .unwrap()
+                .draft
+                .unwrap()
+                .request_id,
+            Some(id)
+        );
+        assert!(c.call_at(lookup, START + DAY + 1).unwrap().draft.is_none());
+    }
+
+    #[test]
+    fn clear_disable_and_logout_revoke_pending_handles() {
+        for action in ["clear", "disable", "logout"] {
+            let mut c = Client::default();
+            let main = c.enable();
+            let pending = c.pending(&main).unwrap().handle;
+            let id = Uuid::new_v4().to_string();
+            c.record_send(&pending, &id, START).unwrap();
+            let result = if action == "logout" {
+                c.call(json!({"op":action,"owner":"1"}))
+            } else {
+                c.call(json!({"op":action,"handle":main}))
+            }
+            .unwrap();
+            assert_eq!(result.enabled, action == "clear");
+            assert_eq!(c.record_send(&pending, &id, START).err(), Some("expired"));
+            let fresh = c.open(1, 1, START).unwrap();
+            assert!(c.pending(&fresh.handle).unwrap().draft.is_none());
         }
     }
 

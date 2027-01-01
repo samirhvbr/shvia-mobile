@@ -81,7 +81,7 @@ pub(super) async fn mobile_draft<R: Runtime>(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<State>();
         state.check(&document_id)?;
-        let opening = matches!(request, Request::Open { .. });
+        let opening = matches!(request, Request::Open { .. } | Request::Pending { .. });
         if opening && state.suspended.load(Ordering::SeqCst) {
             return Err("expired");
         }

@@ -26,6 +26,29 @@ direct plugin invocations. Keep the plugin out of all capability files.
   the last edit. Do not store attachment bytes or filenames. The vault limit
   includes all JSON escaping and metadata.
 
+## Unconfirmed sends
+
+An editor and an unconfirmed send can coexist in the same authorized
+conversation or new composition. A page that sees `shviaDrafts.pending === true`
+can call the existing bridge with `{"op":"pending","handle":"<editor handle>"}`.
+This returns the usual `handle`, `enabled`, `revision` and `draft` fields for
+the pending send. No second ticket is needed. The fresh handle inherits the
+original account, scope, document, HTTPS origin and five-minute deadline.
+
+Each saved entry counts against the same 32-entry limit. Each has its own
+revision and 24-hour lifetime. A pending write requires text, a UUID in
+`requestId` and a positive `sentAt` timestamp. The secondary handle can only
+write or remove its own revision. A stale revision fails with `conflict`.
+Removing one entry preserves the other. Editing or moving the editor keeps
+the pending send in its original scope. A move cannot use a pending handle
+as its source or destination. Existing editor entries keep their original
+storage key, including any older unconfirmed sends.
+
+Forgetting a conversation by editor handle or ticket removes both entries
+and revokes their handles. Clearing text also clears pending sends while
+preserving opt-in. Disabling recovery or signing out removes the entire
+account vault. None of these storage operations resends a message.
+
 ## Scope confirmation
 
 Only a ticket is sent to the server. Native code posts a JSON object with the
@@ -65,6 +88,22 @@ cannot restore a vault. If a vault exists but its marker or key is absent,
 the plugin refuses to create a replacement key.
 
 ## Verification
+
+Run the app's vault and authorization tests from the repository root.
+
+```sh
+cargo test --locked --manifest-path src-tauri/Cargo.toml drafts::
+```
+
+On January 1, 2027, all 14 app tests in this group passed against an in-memory
+store. Six covered pending sends, including independent revisions, shared
+limits, lease expiry and removal by handle or ticket.
+
+Check a pending send alongside an existing draft under comparison. Edit the
+draft, restart the app and confirm both revisions are still available. Confirm
+the server's delivery result for the saved UUID before removing the matching
+pending revision. The newer text must remain intact. Repeat with a full vault,
+an expired handle and a deleted conversation.
 
 Run the standalone contract tests from the repository root.
 

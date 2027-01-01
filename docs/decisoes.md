@@ -264,7 +264,9 @@ authorizes the account, work group, project and conversation or new composition.
 A server change requires a new authorization and namespace. The ticket carries
 no text. A handle is valid for five minutes in the current document.
 
-The on-device implementation keeps one entry per authorized scope. A new Chat
+Each scope keeps one composition. Starting with 0.10.0, an unconfirmed
+send can occupy a separate entry in that scope so a new edit cannot erase
+its delivery reference. Both entries follow the same policy. A new Chat
 has one pending composition per project. When it gets an ID, migration to an
 empty target is atomic. Maximums of 32 entries and 64 KiB of UTF-8 per text are
 engineering limits, separate from the approved lifetime. No silent truncation

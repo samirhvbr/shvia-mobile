@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0 - Keep an unconfirmed send separate from unfinished Chat text
+
+- A compatible Chat can check the original request even if another draft is awaiting comparison or the person has typed the next question. The pending send shares the same account, conversation, opt-in and storage limits. Its expiration is independent of subsequent edits.
+
 ## 0.9.0 - Offer protected recovery of unfinished Chat text on this phone
 
 - Recovery starts off. An opted-in account can recover its own unfinished text for up to 24 hours after a restart. Anonymous chats, attachment contents and filenames never enter the protected store.

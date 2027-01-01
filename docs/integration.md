@@ -104,7 +104,7 @@ Web versions so failures reach the right repository: inside the app, Web's top
 bar shows `v<web version> · app <shell version>`, and the splash shows the shell
 version alone.
 
-## Chat recovery contract in 0.9.0
+## Chat recovery contract since 0.9.0
 
 The Web implementation belongs to [shvia-web #1301](https://github.com/samirhvbr/shvia-web/pull/1301).
 On a main-window Chat load, `__shviaDraftsVersion` suppresses the legacy
@@ -119,6 +119,12 @@ A valid open returns a five-minute handle for this document, the opt-in state
 and the revision and draft of this scope, if any. Only Chat can use the
 handle. No central listing of saved text exists.
 
+- In 0.10.0, `window.shviaDrafts.pending === true` indicates support for
+  `call({op: "pending", handle})`. It returns a second scoped handle for a
+  send awaiting confirmation. The same account, document and expiration
+  apply. The request ID and send time are required on every write to that
+  slot. Removing one revision keeps the other slot. Forgetting a conversation
+  removes both slots. Clients without the flag only have the original slot.
 - `enable` begins saving for this account. `disable` erases it. `clear`
   erases its drafts and retains the choice.
 - `write` and `remove` require the last revision or null for an empty slot.
