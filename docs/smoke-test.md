@@ -63,9 +63,13 @@ filesystem and guard; these native observations still need the candidate build.
    without it. Remove the enrolled biometrics in Settings, relaunch: same. On Android,
    do the same with the fingerprint and the screen-lock PIN. Turn the device passcode
    off entirely, relaunch: the app goes in (no lock is possible there).
-4. Return from a file picker with a selection and after cancellation; on Android the
-   one-resume exception should preserve the result. Then background normally and verify
-   relock. On the iPhone, attach a file, leave the app and come back: Face ID is asked.
+4. Return from a file picker, camera and save dialog with a result and after
+   cancellation. On Android verify a single return to the composer with exactly
+   one selection or a clean cancellation. Leave normally and check the gate.
+   Repeat after a picker launch fails, the system interrupts it or the app
+   resumes without a matching result. Expect the gate in those cases and after
+   ten minutes away. On iPhone attach a file, leave the app and verify Face ID
+   on return.
 5. Verify the intended path returns after unlock. Type a few lines in the chat, leave the
    app, come back and unlock: the text is in the composer of the same conversation. With a
    file attached, the text returns and the page asks for the file again.
@@ -78,8 +82,14 @@ not prove the lifecycle event reaches the gate.
 
 ## iOS APNs
 
-With the server not collecting tokens (the default), a fresh install must show no question
-about notifications, at sign-in or in the chat. With it on, the chat asks once.
+With collection off (the default) a fresh install must show no permission prompt,
+at sign-in or in chat. With collection enabled, confirm that merely opening chat
+still shows no prompt. Opt in for this account and device, then reload. Check
+the system request on a fresh install and the permission state on subsequent
+loads. Test refusal and relaunch after a change in Settings. Repeat with a
+different account and with opt-in removed. Neither can inherit the first
+account's enrollment. Confirm that a service outage or token rotation does
+not cause a loop or multiple registrations.
 
 Pending approval (0.7.18, with the server's switch on). Leave a command waiting in Code for
 45 seconds with the phone locked:
@@ -94,6 +104,19 @@ Pending approval (0.7.18, with the server's switch on). Leave a command waiting 
 4. Refuse one that was already decided on the computer: a second notice says so.
 5. Airplane mode, then **Negar**: a second notice says that it was not refused.
 6. Sign out in the app. A new approval does not reach the phone.
+7. With the same Chat document open, type a draft and attach a photo. Tap
+   two distinct approvals and repeat the first. On a compatible page,
+   confirm each appears once and closing both returns to the intact draft
+   and attachment. Opening a notice must leave its decision pending.
+8. Repeat with the phone locked and an expired session. Tap two notices on
+   the sign-in screen. Confirm that neither interrupts sign-in and that both
+   remain available after authentication. Repeat with a different account.
+   No other account's details may appear.
+9. Go offline during a read, reconnect and retry from the modal. Check that
+   the second notice still opens and no decision is repeated. On an older
+   page without a modal, reconnect without changing focus. Confirm the first
+   protected route opens in the same window. Go back and check that the
+   second opens even if the browser restored the prior document from cache.
 
 On the signed candidate, record permission grant/denial, server registration
 without copying the device token, and controlled delivery in foreground,

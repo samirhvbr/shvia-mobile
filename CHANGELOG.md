@@ -2,6 +2,9 @@
 
 ## 0.8.0 - Keep Chat open during phone approvals and ask before enabling iPhone notices
 
+- Approval taps wait for the lock and the signed-in page. A compatible Chat can review the request without losing its composer. A receipt for a tap never means a decision was made.
+- An iPhone asks for notification permission only after this account opts in on this device. The Web page can distinguish permission, registration and revocation.
+- Android skips the lock only for a matching picker result. A click on a file field alone cannot skip the next lock.
 - Android backup and device transfer exclude private application state. The remote command list is unchanged. No persistent draft reader, signing identity or notification service is enabled by this build.
 
 ## 0.7.19 - The button and the tap of a notice work with the app closed

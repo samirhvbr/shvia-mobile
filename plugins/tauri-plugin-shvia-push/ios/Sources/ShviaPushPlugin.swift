@@ -35,7 +35,9 @@ class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
   private var tokenChannel: Channel?
   private var lastToken: String?
   private var lastError: String?
-  private var pendingRoute: String?
+  // Notification callbacks can precede the creation of the WebView and its channel.
+  private let routeLock = NSLock()
+  private var pendingRoutes: [(path: String, tapped: Date)] = []
 
   /// Tauri creates the plugin before iOS finishes launching the app, and calls `load` only when there is a web view. An app that
   /// was closed is woken by the button of a notice with no screen at all, so `load` never runs then: whoever answers for the
@@ -106,25 +108,40 @@ class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
   }
 
   private func deliverRoute(_ route: String) {
-    if tokenChannel != nil {
-      try? tokenChannel?.send(["type": "route", "route": route])
-    } else {
-      // Tap em notificação com o app FRIO: o canal ainda não foi registrado
-      // pelo Rust — guarda a rota e entrega no watchToken.
-      pendingRoute = route
+    let prefix = "/aprovacao/"
+    guard route.hasPrefix(prefix), UUID(uuidString: String(route.dropFirst(prefix.count))) != nil
+    else { return }
+
+    routeLock.lock()
+    if let channel = tokenChannel {
+      routeLock.unlock()
+      channel.send(["type": "route", "route": route, "ageMs": 0] as JsonObject)
+      return
     }
+    defer { routeLock.unlock() }
+    let now = Date()
+    pendingRoutes.removeAll { now.timeIntervalSince($0.tapped) >= 600 }
+    if pendingRoutes.contains(where: { $0.path == route }) { return }
+    if pendingRoutes.count == 8 { pendingRoutes.removeFirst() }
+    pendingRoutes.append((route, now))
   }
 
-  /// Comando (Rust): registra o canal de eventos. Reentrega token/rota que
-  /// tenham chegado antes do canal existir (cold start).
+  /// Attach the channel and hand over each distinct tap once. Rust owns the
+  /// remaining wait for a signed-in, unlocked page.
   @objc public func watchToken(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(WatchArgs.self)
+    routeLock.lock()
     tokenChannel = args.channel
+    let taps = pendingRoutes
+    pendingRoutes.removeAll()
+    routeLock.unlock()
+
     if let t = lastToken { try? tokenChannel?.send(["type": "token", "token": t]) }
     if let e = lastError { try? tokenChannel?.send(["type": "error", "message": e]) }
-    if let r = pendingRoute {
-      try? tokenChannel?.send(["type": "route", "route": r])
-      pendingRoute = nil
+    for tap in taps {
+      let age = Date().timeIntervalSince(tap.tapped)
+      guard age >= 0, age < 600 else { continue }
+      args.channel.send(["type": "route", "route": tap.path, "ageMs": Int(age * 1000)] as JsonObject)
     }
     invoke.resolve()
   }

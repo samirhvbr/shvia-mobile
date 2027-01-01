@@ -60,9 +60,11 @@ GitHub pages open externally. SSO through another identity provider leaves the
 allowed path set; there is no mobile deep-link callback to recover automatically.
 Test the organization's actual login path.
 
-Swift sends token/error/route events to Rust. Tokens live in memory, are delivered
-to the active WebView on receipt and reinjected on later ShvIA page loads. Web
-listens for `shvia:push-token` and calls `POST /push/token` with cookie/CSRF. Its
+Swift sends token/error/route events to Rust. Tokens live in memory. On each
+delivery or reload, [the consent check](current-state.md#ios-notifications)
+requires an eligible page and the current account's opt-in on this device.
+Web receives `shvia:push-status` for permission changes. It listens for
+`shvia:push-token` and calls `POST /push/token` with cookie/CSRF. Its
 logout flow attempts `DELETE /push/token`; network failure/server cleanup is a
 Web operational concern.
 
@@ -73,9 +75,15 @@ next ShvIA load. Since 0.7.14 the delivery script also checks the page's HTTPS
 protocol and hostname when it executes, covering navigation after the native URL
 check. `npm run prova:push` exercises that race with the included delivery function.
 Before that it evaluated into whatever page was current, GitHub's
-sign-in included (external review, 26/10/2026). Tap routes still act on the current
-page. Host tests check the filter in source; device acceptance during OAuth, logout
-and the biometric gate is still required.
+sign-in included (external review, 26/10/2026). A tapped approval uses
+`window.shviaOpenApproval(path)` on a compatible Chat page. A true result means
+the interface received the path. A false result keeps the tap pending. When
+the page also exposes `window.shviaApprovalState(path)`, the shell waits for
+`opened`, `discarded`, `expired` or `denied`. Pending reads, login and network
+errors retain the tap in memory within the original ten-minute limit.
+On older pages without a modal the shell waits for the standalone route to
+load. The server authorizes each request. Test OAuth, logout and the biometric
+gate on a device.
 
 The [server APNs contract](https://github.com/samirhvbr/shvia-web/blob/master/docs/PUSH/PUSH-APNS-20260716.md)
 owns provider credentials. The phone needs its signed push entitlement, user

@@ -79,11 +79,15 @@ state. ShvIA web brings back the text typed and not sent, not the attached files
 tao 0.37.1 emits `Resumed` from `sceneWillEnterForeground` (Android: `onResume`).
 That mapping is read from tao's source; it still needs device evidence on iOS 27.
 
-On Android, a file-input click or a «save as» marks the remote page; one resume within
-ten minutes consumes the mark and skips the gate to preserve the result. This is a
-heuristic, not proof that the resume came from that screen. The iPhone opens both inside
-the app, with no resume to spare, and leaves no mark since 0.7.17: until then the mark
-stayed, and the next return could skip Face ID.
+On Android, [MainActivity](../src-tauri/gen/android/app/src/main/java/cloud/blue3/shvia/MainActivity.kt)
+observes launches of the document, image and video pickers used by Wry and Tauri.
+A matching result, including cancellation, spares one resume within ten minutes
+of launch. The clock is monotonic. A resume without a result, a different request,
+a new intent or Activity recreation loses the exception. Clicking a file input
+alone cannot create it. Android delivers the selection to the original WebView
+or dialog callback. A selection lost to expiry or recreation needs to be made again.
+On iPhone both sheets stay inside the app and the next background return
+still asks to unlock.
 
 Since 0.7.17, with the lock on, a ShvIA page covers itself when the app leaves the screen
 (`Suspended`), so the app switcher shows no conversation. It uncovers when the app is active
@@ -127,14 +131,14 @@ with nothing of the shell in them; what one of them may load is decided by the p
 from normal page-load injection. The asynchronous push path is separate, with its own URL and
 host checks; see [Integration](integration.md) and its acceptance limits.
 
-Each completed ShvIA page load receives one injected script with:
+The shell adds the following to a ShvIA page when it finishes loading.
 
 - `window.__shviaShellVersion`, the shell version. Web appends it to its top-bar
   version tag as `· app X.Y.Z` (`shviaVersionTag` in shvia-web `public/js/app.js`,
-  checked at shvia-web 2.114.133), so the topbar shows both versions;
-- the "Sistema Offline" banner described under [Connectivity](#connectivity);
-- the file-picker mark used by the resume gate;
-- the `saveFile` shim below and, once known, the iOS push token.
+  checked at shvia-web 2.114.133), so the topbar shows both versions.
+- The "Sistema Offline" banner described under [Connectivity](#connectivity).
+- The cover and return handling for the biometric gate.
+- The `saveFile` shim below and iOS notification status, with a token only for an opted-in account.
 
 The bundled page's CSP limits its connections to itself, the three ShvIA hosts
 and Tauri IPC. Adding a server host means changing `SERVER_HOSTS` in
@@ -167,17 +171,28 @@ The [Swift plugin](../plugins/tauri-plugin-shvia-push/ios/Sources/ShviaPushPlugi
 adds APNs callbacks to the runtime AppDelegate, obtains a device token, presents
 foreground notifications (banner, sound and badge) and passes tap routes to Rust.
 The route is the notification payload's `route` key. It retains token/error state
-and a pending cold-start route. Existing runtime APNs selectors produce an error
-rather than being silently replaced. Rust only logs registration errors to
-standard error; neither the page nor the user sees them.
+and pending cold-start routes. Existing runtime APNs selectors produce an error
+instead of being silently replaced. The page sees only a generic failure.
 
-Permission is requested once per process, on the first ShvIA page that carries
-`<meta name="shvia-native-push" content="on">` (0.7.17). ShvIA web puts it on the
-signed-in chat page only while the server collects device tokens, which is off by
-default. Until 0.7.16 the first page asked, the login page included. Rust
-keeps the hexadecimal token in memory and delivers `__shviaPushToken`,
-`__shviaPushPlatform='ios'` and `shvia:push-token`. Web registers it using cookie/CSRF.
-Permission, token registration and production delivery need separate evidence.
+The iPhone reports `__shviaPushPlatform='ios'` and `__shviaPushStatus` through
+`shvia:push-status`. The status is `off` until the signed-in page has all three
+signals on this device.
+
+- The server marks the service available with `<meta name="shvia-native-push" content="eligible">`.
+- The page has a nonempty `data-chat-owner` on its body.
+- Web has recorded this account's explicit choice in the origin's
+  `shvia.nativePush.owner` preference. Unavailable storage counts as no consent.
+
+The older `content="on"` marker alone cannot start a request. On the first eligible
+page load after opt-in, the shell asks the OS for permission at most once per run.
+It reports `pending`, then `granted`, `denied` or `error`. Denial or failure does
+not start a retry loop. Relaunch after changing OS notification settings.
+Rust holds the hexadecimal APNs token in process memory. The script rechecks
+the origin, opt-in and account at delivery, including on token rotation.
+Only an eligible page with permission receives `__shviaPushToken` and
+`shvia:push-token`. Web owns cookie/CSRF registration and revocation.
+Permission, receipt of a token, server registration and actual delivery each
+need their own evidence.
 
 The notice of a pending Code approval (category `SHVIA_APPROVAL`, sent by ShvIA web while its
 switch is on) has one button, **Negar** (0.7.18). iOS asks for the phone to be unlocked and runs
@@ -189,11 +204,41 @@ the plugin answers for the notices from its creation: iOS wakes a closed app wit
 `load(webview:)` never runs then. Whether iOS starts the app for the button after the person closed it
 from the app switcher needs device evidence.
 
-Tap routes must start with one slash and pass a character filter; this is not a custom
-URL scheme. Since 0.7.18 a route waits until its page loads (`rota_ao_carregar`): it is
-opened at once when the app is in front with nothing in the way, and otherwise after the
-lock, the first page of a cold start or the sign-in. It is asked for once after a page
-loads, and dropped after ten minutes. Until 0.7.17 the page was sent to the route right
-after being sent to the lock; the last navigation wins, so a tap could open the page
-without Face ID. No notice was being sent then. Device acceptance is still required for
-cold start, the locked and signed-out app, and OAuth.
+Only `/aprovacao/<UUID>` may arrive as a notification tap. Swift buffers cold
+starts until the Rust channel exists. [Rust](../src-tauri/src/approval_taps.rs)
+keeps up to eight distinct waiting taps in memory for ten minutes, including
+time spent in Swift. A ninth replaces the oldest. A page load or return to the
+foreground offers waiting taps again. The bundled gate and external sign-in
+pages cannot receive them.
+
+The covered or relocking page defers delivery. Sign-in and account verification
+also defer all taps so two notices cannot overwrite the same login redirect.
+Chat calls `window.shviaOpenApproval(path)` when available, preserving the
+document, attachments and typing. If the page supports
+`window.shviaApprovalState(path)`, the shell checks the receipt for each tap.
+Only `opened`, `discarded`, `expired` and `denied` remove the matching native item.
+The page can still request sign-in or offer a manual retry after a failed read.
+An older modal with only the boolean interface acknowledges the handoff itself.
+
+After a deferral a single worker checks pending taps again after one, two and
+four seconds, then every eight seconds until the queue empties or expires.
+These checks poll local page state. They never retry a decision or reopen an
+accepted modal in the same document. A new document can receive the outstanding
+taps. On pages without the modal, the shell opens the protected route in the
+same window and waits for the destination page before acknowledging it.
+Returning from the back/forward cache allows the next navigation.
+
+The APNs path itself has no account identifier. On Chat, the panel or a
+standalone approval page, the first known account ID binds the tap in memory.
+The page returns only `pending:<id>` for this step, with at most 19 decimal
+digits. Rust accepts this reply once for that live tap and immediately checks
+the page again. A different account discards the tap before the shell can
+open its path. A bound tap waits on a page without an account marker, except
+that an older standalone page can acknowledge its own URL. With no binding,
+older pages retain same-window navigation after login.
+
+The page also discards a tap on sign-out or if its current account conflicts
+with the initial owner or recorded opt-in. A pending opt-out (`remove:<owner>`)
+still identifies the same account and does not authorize token delivery.
+The server checks ownership and expiry before showing a request.
+Cold start, focus transitions, network loss and OAuth still need device evidence.

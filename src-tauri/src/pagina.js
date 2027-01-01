@@ -14,28 +14,64 @@ function daCasca(ios) {
     + 'z-index:2147483647;color:#ECF1F8;font:600 28px system-ui,sans-serif}';
   (document.head || raiz).appendChild(estilo);
 
-  // Another screen of the system is about to open over the app and hand something back (Android's file picker and «save as»
-  // are other activities). Coming back from it is a resume too, and locking there would throw away what it brought.
-  function outraTela() { window.__shviaSeletorEm = Date.now(); }
   var trancando = false;
+  var navigating = false;
+  var signedOut = false;
+  var owner = document.body && document.body.dataset.chatOwner;
+  var offered = new Map();
   window.__shviaCasca = {
     cobrir: function () { raiz.setAttribute('data-shvia-fora', ''); },
     // On the way to the lock the cover stays: without it the page would show for a moment before the lock.
     descobrir: function () { if (!trancando) raiz.removeAttribute('data-shvia-fora'); },
-    outraTela: ios ? function () {} : outraTela,
-    // A tapped notice. On the way to the lock it does not go: the last navigation wins, and it would open past the lock. The
-    // shell asks again when the page is back (`rota_ao_carregar`).
-    abrir: function (rota) { if (!trancando) location.assign(rota); },
+    // The server still authorizes every read and decision.
+    abrir: function (rota, id) {
+      if (signedOut) return 'discarded';
+      if (trancando || navigating || document.hidden || raiz.hasAttribute('data-shvia-fora')) return false;
+      if (!/^\/aprovacao\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(rota)) return 'discarded';
+      // Laravel remembers one intended URL. Leave the entire batch in Rust
+      // until sign-in finishes, even when this page is loaded repeatedly.
+      if (/^\/(login|register|forgot-password|reset-password|verify-email|confirm-password)(\/|$)/.test(location.pathname)) return false;
+      if (owner) {
+        if (!document.body || document.body.dataset.chatOwner !== owner) return 'discarded';
+        try {
+          var opted = localStorage.getItem('shvia.nativePush.owner');
+          if (opted && opted !== owner && opted !== 'remove:' + owner) return 'discarded';
+        } catch (_) { /* Older pages can still rely on the server's account check. */ }
+      }
+      if (typeof window.shviaOpenApproval === 'function') {
+        if (typeof window.shviaApprovalState !== 'function') return window.shviaOpenApproval(rota) === true;
+        // Keep the native copy through a failed read or login redirect. In
+        // this document, poll the receipt without reopening the dialog.
+        if (!offered.has(rota) || offered.get(rota) !== id) {
+          if (window.shviaOpenApproval(rota) !== true) return false;
+          offered.delete(rota);
+          if (offered.size >= 8) offered.delete(offered.keys().next().value);
+          offered.set(rota, id);
+        }
+        var state = window.shviaApprovalState(rota);
+        if (state === 'opened') return true;
+        if (state === 'discarded' || state === 'expired' || state === 'denied') return 'discarded';
+        return false;
+      }
+      if (location.pathname === rota) return true;
+      // A legacy page still uses the same window. Only the destination page
+      // can acknowledge this tap, even if the server first redirects to login.
+      if (location.pathname.startsWith('/aprovacao/') || navigator.onLine === false) return false;
+      location.assign(rota);
+      navigating = true;
+      return false;
+    },
     trancar: function (alvo) {
-      var t = window.__shviaSeletorEm || 0;
-      window.__shviaSeletorEm = 0;
-      if (t && Date.now() - t < 600000) { this.descobrir(); return; }
       trancando = true;
       location.replace(alvo);
     }
   };
 
   if (ios) {
+    // A back/forward cache restoration keeps this script and its flags alive.
+    window.addEventListener('pageshow', function (e) { if (e.persisted) navigating = false; });
+    window.addEventListener('online', function () { navigating = false; });
+    window.addEventListener('shvia:sign-out', function () { signedOut = true; });
     // On the iPhone the webview opens no window, and a link that asks for one did nothing: «Aprovações», in the chat. It opens
     // here. Links to other sites never get this far: the shell already sends them to the system browser.
     document.addEventListener('click', function (e) {
@@ -48,12 +84,5 @@ function daCasca(ios) {
       e.preventDefault();
       location.assign(url.href);
     });
-  } else {
-    // The iPhone opens the picker inside the app, with no resume to spare: a mark left there spared the NEXT return, and the
-    // app came back without asking for Face ID.
-    document.addEventListener('click', function (e) {
-      var el = e.target;
-      if (el && el.matches && el.matches('input[type=file]')) outraTela();
-    }, true);
   }
 }
