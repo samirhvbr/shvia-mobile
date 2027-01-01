@@ -240,3 +240,53 @@ Formato ADR. Não relitigar direção já decidida dentro de um how-to — linka
 
 [BLUE3-MOBILE-SERVICOS-AO-VIVO.md]: ../../../BLUE3/BLUE3-INTRANET-MOBILE/docs/BLUE3-MOBILE-SERVICOS-AO-VIVO.md
 [NOTIFICACOES.md]: ../../../BLUE3/BLUE3-INTRANET-MOBILE/docs/NOTIFICACOES.md
+
+---
+
+## ADR-006 — Optional recovery of unfinished text on this device
+
+**Proposed · January 1, 2027 · awaiting the owner's decision.** ADR-005 remains in
+force. This build grants the remote page no draft command. A tap can wait in the
+running process as a reference. It carries no draft. The existing Web feature
+can recover text in the same tab's session. Closing the process is outside that guarantee.
+
+### Proposed limits
+
+The switch starts off for every installation and account. Keep one revision per
+server, account, organization, project and conversation or random new-composition
+ID. Limit each entry to 64 KiB of UTF-8 text, at most 32 entries per account
+and 24 hours since the last edit. Warn when full. Never truncate, evict a live
+draft silently or extend its lifetime on read. Exclude anonymous chats, file
+contents, filenames, notification payloads, logs and backups. Delivery receipts
+have a separate server clock. A local expiration cannot authorize a resend.
+
+### Proposed boundary
+
+Only an unlocked main window on the configured HTTPS origin could request a
+write, read or conditional deletion of its current draft. The server would have
+to attest the signed-in account and authorized scope with a short-lived proof
+tied to the window and current session. A DOM attribute alone cannot authorize
+a read. No listing, arbitrary paths, cross-origin reads or general storage API.
+A native control could erase all local drafts without returning text to a page.
+A separate decision must authorize the exact bridge contract before changing
+the allowlist. An older app or unavailable proof keeps the current editor open.
+
+Use a device-bound system key, authenticated encryption, atomic writes and a
+monotonic revision. Discard, successful send and deletion erase the matching
+revision only. Migrate a new composition to its server ID atomically. Erase
+the account on logout, opt-out or revocation, and purge expired entries before
+unlocking reads. Offer a comparison before replacing an active edit.
+
+### Acceptance matrix for a future implementation
+
+| Situation | Expected outcome |
+|---|---|
+| Account or server changes, expired proof, anonymous chat | No old content becomes visible. Reauthorize each scope. |
+| Android restore or phone transfer | Private app state is excluded. Test both cloud and direct transfer on devices. |
+| iOS reinstall or restore | Keep protected files out of backups. Use complete file protection and a device-only unlocked key. Bind it to an installation nonce so a surviving Keychain item alone cannot recover text. |
+| Interrupted write, locked device, full disk or key loss | Preserve the live editor and explain why recovery is unavailable. Never fall back to plaintext storage. |
+| Two edits, late receipt, deletion or expiry | A late receipt for the first edit cannot clear the second. A stale write cannot recreate a removed entry. |
+
+The Android manifest already opts out of backup and transfer for this build.
+These settings need physical validation. The remaining rows are acceptance
+criteria for a future capability. No durable text store is present in this change.

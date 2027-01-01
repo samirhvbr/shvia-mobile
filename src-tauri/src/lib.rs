@@ -712,6 +712,25 @@ mod tests {
         assert!(codigo.contains("pagina_js(),\n                                PONTE_SALVAR_JS"));
     }
 
+    #[test]
+    fn android_excludes_private_state_from_cloud_and_device_transfer() {
+        let manifest = include_str!("../gen/android/app/src/main/AndroidManifest.xml");
+        assert!(manifest.contains(r#"android:allowBackup="false""#));
+        assert!(manifest.contains(r#"android:dataExtractionRules="@xml/data_extraction_rules""#));
+        let rules = include_str!("../gen/android/app/src/main/res/xml/data_extraction_rules.xml");
+        for section in ["cloud-backup", "device-transfer"] {
+            let (_, after) = rules.split_once(&format!("<{section}>")).unwrap();
+            let (body, _) = after.split_once(&format!("</{section}>")).unwrap();
+            for domain in [
+                "root", "file", "database", "sharedpref", "external", "device_root",
+                "device_file", "device_database", "device_sharedpref",
+            ] {
+                let rule = format!(r#"<exclude domain="{domain}" path="." />"#);
+                assert!(body.contains(&rule), "{domain} was missing from {section}");
+            }
+        }
+    }
+
     /// What the Android manifest asks for, read from the file the build uses. Voice dictation and
     /// "attach a photo" reach the WebView's `onPermissionRequest`, which asks Android at run time —
     /// and Android drops the request when the permission is not declared. It was not (INTERNET

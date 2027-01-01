@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0 - Keep Chat open during phone approvals and ask before enabling iPhone notices
+
+- Android backup and device transfer exclude private application state. The remote command list is unchanged. No persistent draft reader, signing identity or notification service is enabled by this build.
+
 ## 0.7.19 - The button and the tap of a notice work with the app closed
 
 The app told iOS who answers for its notices when the screen was created. iOS wakes a closed app
