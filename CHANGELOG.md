@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.1 - Handle late Android WebView replies without aborting startup
+
+- Skip the initial focus lookup before the local shell has loaded. An Android WebView that takes longer than the caller's timeout to return a URL can now finish starting without a panic. An unavailable URL cannot authorize access to Chat.
+
 ## 0.13.0 - Refresh iPhone notification permission after returning from Settings
 
 - After the first eligible permission request, Chat can read the current iOS choice on focus and subsequent eligible loads. Denial, errors and renewed permission replace earlier status. Reading settings does not open a system prompt.

@@ -1,6 +1,6 @@
 [package]
 name = "shvia-mobile"
-version = "0.13.0"
+version = "0.13.1"
 description = "ShvIA Mobile — cliente iOS/Android do ShvIA (shell fino Tauri 2)"
 authors = ["Samir Hanna Verza <samirhv@me.com>"]
 edition = "2021"
@@ -47,3 +47,11 @@ tauri-plugin-shvia-drafts = { path = "../plugins/tauri-plugin-shvia-drafts" }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 tauri-plugin-shvia-push = { path = "../plugins/tauri-plugin-shvia-push" }
+
+[dev-dependencies]
+crossbeam-channel = "0.5"
+url = "2"
+
+# Keep the Android changes reproducible in CLI, Gradle and offline builds.
+[patch.crates-io]
+wry = { path = "vendor/wry" }

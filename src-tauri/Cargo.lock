@@ -3013,9 +3013,10 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shvia-mobile"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "base64 0.22.1",
+ "crossbeam-channel",
  "serde",
  "serde_json",
  "tauri",
@@ -3027,6 +3028,7 @@ dependencies = [
  "tauri-plugin-shvia-drafts",
  "tauri-plugin-shvia-push",
  "time",
+ "url",
  "uuid",
 ]
 
@@ -4791,8 +4793,6 @@ checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
 [[package]]
 name = "wry"
 version = "0.57.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a819957a01b3119af85e638a38d242af76dbc87d130dca67bfd0441072e21ff0"
 dependencies = [
  "base64 0.22.1",
  "block2",

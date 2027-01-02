@@ -557,6 +557,13 @@ pub fn run() {
                     tauri::WindowEvent::Resumed => retravar(janela.app_handle()),
                     // After `Resumed` when the app comes from the background; alone when it was only inactive.
                     tauri::WindowEvent::Focused(true) => {
+                        // Android can focus the Activity before the local shell even exists.
+                        // Only a suspended, locked page can have a cover to remove.
+                        #[cfg(target_os = "android")]
+                        if janela.state::<TravaLigada>().0.load(Ordering::SeqCst) {
+                            na_pagina(janela.app_handle(), "descobrir()");
+                        }
+                        #[cfg(target_os = "ios")]
                         na_pagina(janela.app_handle(), "descobrir()");
                         #[cfg(target_os = "ios")]
                         offer_approval_taps(janela.app_handle());
