@@ -6,6 +6,8 @@ function installDraftBridge(origin, documentId) {
   window.shviaDrafts = Object.freeze({
     version: 1,
     pending: true,
+    queue: true,
+    prepareForget: true,
     call(request) {
       if (location.origin !== origin || location.pathname !== '/chat') return Promise.reject('expired');
       return invoke('mobile_draft', { request, documentId });

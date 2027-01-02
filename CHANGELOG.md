@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.0 - Keep queued questions separate and wait for confirmed deletion
+
+- A compatible Chat can save each queued text and its delivery state under the same opt-in, scope, size and time limits as other drafts. On restart, the person reviews each question before sending it.
+- A short-lived deletion handle lets Chat clear the device copy only once the server confirms deletion, even for a conversation in the sidebar.
+
 ## 0.10.0 - Keep an unconfirmed send separate from unfinished Chat text
 
 - A compatible Chat can check the original request even if another draft is awaiting comparison or the person has typed the next question. The pending send shares the same account, conversation, opt-in and storage limits. Its expiration is independent of subsequent edits.

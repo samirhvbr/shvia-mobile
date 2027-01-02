@@ -80,27 +80,28 @@ pub(super) async fn mobile_draft<R: Runtime>(
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<State>();
-        state.check(&document_id)?;
-        let opening = matches!(request, Request::Open { .. } | Request::Pending { .. });
-        if opening && state.suspended.load(Ordering::SeqCst) {
-            return Err("expired");
-        }
+        let requires_focus = request.requires_focus();
+        let check_access = || {
+            state.check(&document_id)?;
+            if requires_focus && state.suspended.load(Ordering::SeqCst) {
+                return Err("expired");
+            }
+            Ok(())
+        };
+        check_access()?;
         let grant = request.exchange(|ticket| {
             app.drafts()
                 .redeem(&origin, ticket)
                 .map_err(|_| "unavailable")
         })?;
         let mut book = state.book.lock().map_err(|_| "unavailable")?;
-        state.check(&document_id)?;
+        check_access()?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| "unavailable")?
             .as_millis() as u64;
         let result = book.apply(request, grant, &origin, &document_id, now, &Device(&app))?;
-        state.check(&document_id)?;
-        if opening && state.suspended.load(Ordering::SeqCst) {
-            return Err("expired");
-        }
+        check_access()?;
         Ok(result)
     })
     .await

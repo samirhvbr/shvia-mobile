@@ -44,10 +44,49 @@ the pending send in its original scope. A move cannot use a pending handle
 as its source or destination. Existing editor entries keep their original
 storage key, including any older unconfirmed sends.
 
-Forgetting a conversation by editor handle or ticket removes both entries
-and revokes their handles. Clearing text also clears pending sends while
-preserving opt-in. Disabling recovery or signing out removes the entire
-account vault. None of these storage operations resends a message.
+## Queued Chat questions
+
+When `shviaDrafts.queue === true`, an authorized editor handle can access
+its conversation's queue. Every operation below returns `queue` in insertion
+order, with one `{id, revision, draft}` per question. It returns no editor or
+pending text. Opening the editor alone does not disclose queued text.
+
+| Operation | Fields | Result |
+| --- | --- | --- |
+| `queue` | `handle` | Reads this scope's questions. Recovery off returns an empty list. |
+| `queueWrite` | `handle, id, revision, draft` | Appends a UUID with a null revision or updates a matching revision in place. |
+| `queueRemove` | `handle, id, revision` | Removes only the matching question and revision. |
+| `queueMove` | `handle, target` | Moves the whole queue to an empty queue under another editor grant for the same owner and account. Returns the destination handle and queue. |
+
+Before sending, both `requestId` and `sentAt` are null. Once attempted, the
+request ID must match the question UUID and the timestamp must be positive.
+The only file reminder is a boolean. Stale revisions fail with `conflict`.
+Queues share the editor and pending send limits in the same encrypted vault.
+Older vaults start with empty queues. Each question expires independently.
+Recording delivery metadata or moving the queue preserves expiration.
+
+Move the queue before moving the editor when a new Chat receives its ID.
+The queue move preserves order and revisions and leaves both editors and
+pending sends intact. The two moves are separate atomic storage operations.
+The app checks suspension before issuing a handle or returning queue text,
+including replies to queue mutations. A suspended or interrupted reply may
+follow a committed write. Read the queue again after regaining access.
+
+## Deletion and cleanup
+
+When `shviaDrafts.prepareForget === true`, the page can request
+`{op: "prepareForget", ticket, owner}` for a sidebar conversation before
+issuing its server deletion. The app redeems the ticket without opening
+the vault. Only the returned handle is meaningful. It cannot read, write,
+move, enable or clear text. It expires after five minutes or navigation.
+Call `{op: "forget", handle}` only after the server confirms deletion.
+A failed server request leaves the local copies intact.
+
+Forgetting a conversation by editor handle, deletion handle or ticket
+removes its editor, pending send and queued questions and revokes its
+handles. Clearing text removes all three across the account while retaining
+opt-in. Disabling recovery or signing out removes the account vault.
+None of these storage operations resends a message.
 
 ## Scope confirmation
 
@@ -98,6 +137,18 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml drafts::
 On January 1, 2027, all 14 app tests in this group passed against an in-memory
 store. Six covered pending sends, including independent revisions, shared
 limits, lease expiry and removal by handle or ticket.
+
+On January 2, 2027, six new tests initially failed because the bridge did
+not recognize the queue and deletion operations. All 21 tests then passed,
+including a separate regression for the suspension policy. The in-memory
+tests cover restart, stale receipts, individual expiration, full storage,
+queue moves, deletion-only access and cleanup across scopes. They do not
+exercise a physical device or the server's deletion endpoint.
+
+The Android ARM64 app passed `cargo check --locked --target aarch64-linux-android
+--lib --manifest-path src-tauri/Cargo.toml`. All 27 page script checks passed
+with `npm run prova:pagina`. A Node VM check confirmed the three capability
+flags and forwarding of all five new request types with the document ID.
 
 Check a pending send alongside an existing draft under comparison. Edit the
 draft, restart the app and confirm both revisions are still available. Confirm

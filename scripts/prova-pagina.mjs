@@ -226,6 +226,8 @@ for (const [example, site, path, owner, main, eligible] of [
     assert.deepEqual(events, eligible ? ["shvia:drafts-ready"] : []);
     if (eligible) {
       assert.equal(window.shviaDrafts.version, 1);
+      assert.equal(window.shviaDrafts.queue, true);
+      assert.equal(window.shviaDrafts.prepareForget, true);
       assert.ok(Object.isFrozen(window.shviaDrafts));
       window.shviaDrafts.call({ op: "clear", handle: "ephemeral" });
       assert.equal(calls[0][0], "mobile_draft");
