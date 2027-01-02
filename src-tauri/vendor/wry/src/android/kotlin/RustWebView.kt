@@ -15,6 +15,25 @@ import kotlin.collections.Map
 
 @SuppressLint("RestrictedApi")
 class RustWebView(context: Context, val initScripts: Array<String>, val id: String): WebView(context) {
+    private var pageDialog: android.app.AlertDialog? = null
+    @Volatile internal var retired = false
+        private set
+
+    internal fun showPageDialog(dialog: android.app.AlertDialog) {
+        if (retired) return
+        pageDialog = dialog
+        dialog.setOnDismissListener {
+            if (pageDialog === dialog) pageDialog = null
+        }
+        dialog.show()
+    }
+
+    internal fun retire() {
+        retired = true
+        pageDialog?.dismiss()
+        pageDialog = null
+    }
+
     val isDocumentStartScriptEnabled: Boolean
 
     init {
@@ -50,27 +69,28 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
     }
 
     override fun loadUrl(url: String) {
-        if (!Rust.shouldOverride(id, url)) {
+        if (!retired && !Rust.shouldOverride(id, url)) {
             super.loadUrl(url);
         }
     }
 
     override fun loadUrl(url: String, additionalHttpHeaders: Map<String, String>) {
-        if (!Rust.shouldOverride(id, url)) {
+        if (!retired && !Rust.shouldOverride(id, url)) {
             super.loadUrl(url, additionalHttpHeaders);
         }
     }
 
     fun loadHTMLMainThread(html: String) {
         post {
-          super.loadData(html, "text/html", null)
+          if (!retired) super.loadData(html, "text/html", null)
         }
     }
 
     fun evalScript(id: Int, script: String) {
         post {
+            if (retired) return@post
             super.evaluateJavascript(script) { result ->
-                Rust.onEval(this.id, id, result)
+                if (!retired) Rust.onEval(this.id, id, result)
             }
         }
     }

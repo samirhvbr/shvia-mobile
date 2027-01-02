@@ -3,15 +3,34 @@ package cloud.blue3.shvia
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
+import android.widget.Button
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.Keep
 
 class MainActivity : TauriActivity() {
   private val picker = PickerReturn()
+  private val recovery = RendererRecovery(picker)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+  }
+
+  override fun onWebViewLost() {
+    if (isFinishing || isDestroyed) return
+    recovery.onLoss {
+      setPickerReturn(false)
+      setContentView(R.layout.webview_recovery)
+      findViewById<Button>(R.id.retry_webview).setOnClickListener { button ->
+        if (!isFinishing && !isDestroyed) {
+          recovery.retry {
+            button.isEnabled = false
+            // Wry recreates the original local shell, which runs the lock before navigation.
+            recreate()
+          }
+        }
+      }
+    }
   }
 
   // Both Wry's file input and Tauri's save dialog use AndroidX activity-result launchers.

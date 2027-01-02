@@ -30,40 +30,52 @@ object WryLifecycleObserver : DefaultLifecycleObserver {
 }
 
 abstract class WryActivity : AppCompatActivity() {
-    private lateinit var mWebView: RustWebView
+    private val views = WebViewSlot<RustWebView, ActivityResult>()
+    private var webViewId = ""
     private lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var activityLauncher: ActivityResultLauncher<Intent>
-    private var permissionListener: ((Boolean?) -> Unit)? = null
-    private var activityListener: ((ActivityResult?) -> Unit)? = null
     var id: Int = 0
     open val handleBackNavigation: Boolean = true
 
     open fun onWebViewCreate(webView: WebView) { }
+    open fun onWebViewLost() { }
+
+    internal fun rendererGone(view: RustWebView) {
+        if (view.retired) return
+        view.retire()
+        views.discard(view, {
+            Rust.onRendererGone(id, view)
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            view.destroy()
+        }, ::onWebViewLost)
+    }
 
     fun requestPermissions(permissions: Array<String>, listener: (Boolean?) -> Unit) {
-        permissionListener = listener
+        if (views.current == null) return
+        views.permissionListener = listener
         permissionLauncher.launch(permissions)
     }
 
     fun launchActivityForResult(intent: Intent, listener: (ActivityResult?) -> Unit) {
-        activityListener = listener
+        if (views.current == null) return
+        views.activityListener = listener
         activityLauncher.launch(intent)
     }
 
     fun setWebView(webView: RustWebView) {
-        mWebView = webView
+        views.current = webView
+        webViewId = webView.id
 
         if (handleBackNavigation) {
             val callback = object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (this@WryActivity::mWebView.isInitialized) {
-                        if (this@WryActivity.mWebView.canGoBack()) {
-                            this@WryActivity.mWebView.goBack()
-                        } else {
-                            this.isEnabled = false
-                            this@WryActivity.onBackPressed()
-                            this.isEnabled = true
-                        }
+                    val current = views.current
+                    if (current != null && current.canGoBack()) {
+                        current.goBack()
+                    } else {
+                        this.isEnabled = false
+                        this@WryActivity.onBackPressed()
+                        this.isEnabled = true
                     }
                 }
             }
@@ -113,15 +125,12 @@ abstract class WryActivity : AppCompatActivity() {
         permissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions(),
         ) { isGranted ->
-            permissionListener?.let { listener ->
-                val allGranted = isGranted.values.all { it }
-                listener(allGranted)
-            }
+            views.permissionResult(isGranted.values.all { it })
         }
         activityLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
         ) { result ->
-            activityListener?.invoke(result)
+            views.activityResult(result)
         }
 
         Rust.onCreate(this)
@@ -146,17 +155,13 @@ abstract class WryActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         Rust.onPause(this)
-        if (::mWebView.isInitialized) {
-            mWebView.onPause()
-        }
+        views.current?.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         Rust.onResume(this)
-        if (::mWebView.isInitialized) {
-            mWebView.onResume()
-        }
+        views.current?.onResume()
     }
 
     override fun onStop() {
@@ -167,7 +172,8 @@ abstract class WryActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         Rust.onDestroy(this)
-        Rust.onWebviewDestroy(this, if (::mWebView.isInitialized) { mWebView.id } else { "" })
+        views.current = null
+        Rust.onWebviewDestroy(this, webViewId)
     }
 
     override fun onLowMemory() {

@@ -87,7 +87,7 @@ static PACKAGE: OnceCell<String> = OnceCell::new();
 type EvalCallback = Box<dyn Fn(String) + Send + 'static>;
 
 static EVAL_ID_GENERATOR: Counter = Counter::new();
-static EVAL_CALLBACKS: OnceCell<Mutex<HashMap<i32, EvalCallback>>> = OnceCell::new();
+static EVAL_CALLBACKS: OnceCell<Mutex<HashMap<i32, (ActivityId, EvalCallback)>>> = OnceCell::new();
 
 pub fn destroy_webview(activity_id: ActivityId, webview_id: &WebviewId) {
   WEBVIEW_ATTRIBUTES.lock().unwrap().remove(&activity_id);

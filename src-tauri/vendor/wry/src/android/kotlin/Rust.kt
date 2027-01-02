@@ -29,6 +29,7 @@ object Rust {
     @JvmStatic external fun onNewIntent(intent: Intent)
 
     @JvmStatic external fun onFirstActivityCreateWry()
+    @JvmStatic external fun onRendererGone(activityId: Int, webView: RustWebView)
     @JvmStatic external fun onWebviewDestroy(activity: WryActivity, webviewId: String)
 
     @JvmStatic external fun ipc(webviewId: String, url: String, message: String)

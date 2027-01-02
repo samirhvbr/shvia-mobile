@@ -11,6 +11,7 @@ import android.webkit.*
 class Ipc(val webView: RustWebView, val webViewClient: RustWebViewClient) {
     @JavascriptInterface
     fun postMessage(message: String?) {
+        if (webView.retired) return
         message?.let {m ->
             // we're not using WebView::getUrl() here because it needs to be executed on the main thread
             // and it would slow down the Ipc

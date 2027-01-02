@@ -139,7 +139,7 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
    * @return
    */
   override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
-    if (activity.isFinishing) {
+    if (activity.isFinishing || view !is RustWebView || view.retired) {
       return true
     }
     val builder = AlertDialog.Builder(view.context)
@@ -149,14 +149,13 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
         "OK"
       ) { dialog: DialogInterface, _: Int ->
         dialog.dismiss()
-        result.confirm()
+        if (!view.retired) result.confirm()
       }
       .setOnCancelListener { dialog: DialogInterface ->
         dialog.dismiss()
-        result.cancel()
+        if (!view.retired) result.cancel()
       }
-    val dialog = builder.create()
-    dialog.show()
+    view.showPageDialog(builder.create())
     return true
   }
 
@@ -169,7 +168,7 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
    * @return
    */
   override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
-    if (activity.isFinishing) {
+    if (activity.isFinishing || view !is RustWebView || view.retired) {
       return true
     }
     val builder = AlertDialog.Builder(view.context)
@@ -179,20 +178,19 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
         "OK"
       ) { dialog: DialogInterface, _: Int ->
         dialog.dismiss()
-        result.confirm()
+        if (!view.retired) result.confirm()
       }
       .setNegativeButton(
         "Cancel"
       ) { dialog: DialogInterface, _: Int ->
         dialog.dismiss()
-        result.cancel()
+        if (!view.retired) result.cancel()
       }
       .setOnCancelListener { dialog: DialogInterface ->
         dialog.dismiss()
-        result.cancel()
+        if (!view.retired) result.cancel()
       }
-    val dialog = builder.create()
-    dialog.show()
+    view.showPageDialog(builder.create())
     return true
   }
 
@@ -212,7 +210,7 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
     defaultValue: String,
     result: JsPromptResult
   ): Boolean {
-    if (activity.isFinishing) {
+    if (activity.isFinishing || view !is RustWebView || view.retired) {
       return true
     }
     val builder = AlertDialog.Builder(view.context)
@@ -225,20 +223,19 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
       ) { dialog: DialogInterface, _: Int ->
         dialog.dismiss()
         val inputText1 = input.text.toString().trim { it <= ' ' }
-        result.confirm(inputText1)
+        if (!view.retired) result.confirm(inputText1)
       }
       .setNegativeButton(
         "Cancel"
       ) { dialog: DialogInterface, _: Int ->
         dialog.dismiss()
-        result.cancel()
+        if (!view.retired) result.cancel()
       }
       .setOnCancelListener { dialog: DialogInterface ->
         dialog.dismiss()
-        result.cancel()
+        if (!view.retired) result.cancel()
       }
-    val dialog = builder.create()
-    dialog.show()
+    view.showPageDialog(builder.create())
     return true
   }
 

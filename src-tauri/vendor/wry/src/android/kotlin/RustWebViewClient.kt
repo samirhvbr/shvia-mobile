@@ -13,6 +13,7 @@ import android.os.Looper
 import androidx.webkit.WebViewAssetLoader
 
 class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient() {
+    private val activity = context as WryActivity
     private val interceptedState = mutableMapOf<String, Boolean>()
     var currentUrl: String = "about:blank"
     private var lastInterceptedUrl: Uri? = null
@@ -25,10 +26,18 @@ class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient()
             .build()
     }
 
+    @androidx.annotation.RequiresApi(26)
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        val affected = view as? RustWebView ?: return false
+        activity.rendererGone(affected)
+        return true
+    }
+
     override fun shouldInterceptRequest(
         view: WebView,
         request: WebResourceRequest
     ): WebResourceResponse? {
+        if ((view as RustWebView).retired) return null
         pendingUrlRedirect?.let {
             Handler(Looper.getMainLooper()).post {
               view.loadUrl(it)
@@ -41,8 +50,7 @@ class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient()
         return if (assetLoader != null) {
             assetLoader.shouldInterceptRequest(request.url)
         } else {
-            val rustWebView = view as RustWebView
-            val response = Rust.handleRequest(rustWebView.id, request, rustWebView.isDocumentStartScriptEnabled)
+            val response = Rust.handleRequest(view.id, request, view.isDocumentStartScriptEnabled)
             if (response != null) {
                 if (response.responseHeaders != null) {
                     response.responseHeaders["Cache-Control"] = "no-store"
@@ -59,22 +67,22 @@ class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient()
         view: WebView,
         request: WebResourceRequest
     ): Boolean {
-        return Rust.shouldOverride((view as RustWebView).id, request.url.toString())
+        return (view as RustWebView).retired || Rust.shouldOverride(view.id, request.url.toString())
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        if ((view as RustWebView).retired) return
         currentUrl = url
         if (interceptedState[url] == false) {
-            val webView = view as RustWebView
-            for (script in webView.initScripts) {
+            for (script in view.initScripts) {
                 view.evaluateJavascript(script, null)
             }
         }
-        return Rust.onPageLoading((view as RustWebView).id, url)
+        return Rust.onPageLoading(view.id, url)
     }
 
     override fun onPageFinished(view: WebView, url: String) {
-        Rust.onPageLoaded((view as RustWebView).id, url)
+        if (!(view as RustWebView).retired) Rust.onPageLoaded(view.id, url)
     }
 
     override fun onReceivedError(
@@ -82,6 +90,7 @@ class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient()
         request: WebResourceRequest,
         error: WebResourceError
     ) {
+        if ((view as RustWebView).retired) return
         // we get a net::ERR_CONNECTION_REFUSED when an external URL redirects to a custom protocol
         // e.g. oauth flow, because shouldInterceptRequest is not called on redirects
         // so we must force retry here with loadUrl() to get a chance of the custom protocol to kick in

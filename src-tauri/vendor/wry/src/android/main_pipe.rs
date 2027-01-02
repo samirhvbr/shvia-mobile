@@ -108,11 +108,33 @@ pub fn get_webview(activity_id: ActivityId) -> Option<GlobalRef> {
   ACTIVITY_PROXY
     .lock()
     .unwrap()
-    .get(&activity_id)
-    .unwrap()
+    .get(&activity_id)?
     .webview
     .as_ref()
     .cloned()
+}
+
+// Called synchronously on the UI thread, before WebView.destroy(). A late
+// callback from the previous Activity must not invalidate its replacement.
+pub(super) fn discard_webview(env: &JNIEnv<'_>, activity_id: ActivityId, view: &JObject<'_>) {
+  let mut proxies = ACTIVITY_PROXY.lock().unwrap();
+  let Some(proxy) = proxies.get_mut(&activity_id) else {
+    return;
+  };
+  if proxy
+    .webview
+    .as_ref()
+    .is_some_and(|current| env.is_same_object(current.as_obj(), view).unwrap_or(false))
+  {
+    proxy.webview = None;
+    drop(proxies);
+    if let Some(callbacks) = EVAL_CALLBACKS.get() {
+      callbacks
+        .lock()
+        .unwrap()
+        .retain(|_, (owner, _)| *owner != activity_id);
+    }
+  }
 }
 
 pub struct MainPipe<'a> {
@@ -357,14 +379,17 @@ impl<'a> MainPipe<'a> {
             .unwrap()
             .insert(
               id,
-              Box::new(move |result| {
-                #[cfg(feature = "tracing")]
-                span.lock().unwrap().take();
+              (
+                activity_id,
+                Box::new(move |result| {
+                  #[cfg(feature = "tracing")]
+                  span.lock().unwrap().take();
 
-                if let Some(callback) = &callback {
-                  callback(result);
-                }
-              }),
+                  if let Some(callback) = &callback {
+                    callback(result);
+                  }
+                }),
+              ),
             );
 
           let s = self.env.new_string(script)?;

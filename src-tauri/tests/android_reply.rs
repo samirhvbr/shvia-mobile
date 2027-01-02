@@ -1,6 +1,7 @@
 //! Exercise the exact reply paths compiled into the Android looper on every CI host.
-#[path = "../vendor/wry/src/android/reply.rs"]
-mod reply;
+mod reply {
+    include!("../vendor/wry/src/android/reply.rs");
+}
 
 use crossbeam_channel::{bounded, RecvTimeoutError};
 use std::time::Duration;

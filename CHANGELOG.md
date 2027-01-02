@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.2 - Recover from an Android WebView renderer exit
+
+- On Android 8 and later, a lost WebView renderer now leaves a native retry screen. Tapping retry opens a fresh local shell without replaying a message. Late permission and file picker results cannot reach the retired view or skip the next lock.
+
 ## 0.13.1 - Handle late Android WebView replies without aborting startup
 
 - Skip the initial focus lookup before the local shell has loaded. An Android WebView that takes longer than the caller's timeout to return a URL can now finish starting without a panic. An unavailable URL cannot authorize access to Chat.

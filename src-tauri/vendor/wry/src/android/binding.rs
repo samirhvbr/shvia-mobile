@@ -43,6 +43,7 @@ macro_rules! android_binding {
       onWebviewDestroy,
       [JObject, JString]
     );
+    android_fn!($domain, $package, Rust, onRendererGone, [jint, JObject]);
 
     android_fn!(
       $domain,
@@ -288,6 +289,11 @@ pub unsafe fn onFirstActivityCreateWry(env: JNIEnv, _: JClass) {
 }
 
 #[allow(non_snake_case)]
+pub unsafe fn onRendererGone(env: JNIEnv, _: JClass, activity_id: jint, view: JObject) {
+  super::main_pipe::discard_webview(&env, activity_id, &view);
+}
+
+#[allow(non_snake_case)]
 pub unsafe fn onWebviewDestroy(mut env: JNIEnv, _: JClass, activity: JObject, webview_id: JString) {
   let activity_id = env
     .call_method(&activity, "getId", "()I", &[])
@@ -380,12 +386,12 @@ pub unsafe fn shouldOverride(
 pub unsafe fn onEval(mut env: JNIEnv, _: JClass, _webview_id: JString, id: jint, result: JString) {
   match env.get_string(&result) {
     Ok(result) => {
-      if let Some(cb) = EVAL_CALLBACKS
+      let callback = EVAL_CALLBACKS
         .get_or_init(Default::default)
         .lock()
         .unwrap()
-        .get(&id)
-      {
+        .remove(&id);
+      if let Some((_, cb)) = callback {
         cb(result.into());
       }
     }
