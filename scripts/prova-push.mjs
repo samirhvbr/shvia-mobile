@@ -79,6 +79,29 @@ for (const status of ["pending", "denied", "error", "granted"]) {
   cases++;
 }
 
+// Returning from Settings checks current eligibility before exposing a fresh token.
+for (const status of ["denied", "error", "off"]) {
+  const changed = page();
+  changed.run();
+  assert.equal(changed.run("pending", ""), true);
+  assert.equal(changed.window.__shviaPushToken, undefined);
+  changed.run(status, "stale");
+  assert.equal(changed.window.__shviaPushStatus, status);
+  assert.equal(changed.window.__shviaPushToken, undefined);
+  changed.run("granted", "abcd");
+  assert.equal(changed.window.__shviaPushToken, "abcd");
+  assert.equal(changed.events.filter(e => e === "shvia:push-token").length, 2);
+  cases++;
+}
+
+const switched = page();
+assert.equal(switched.run("pending", ""), true);
+switched.context.document.body.dataset.chatOwner = "account-2";
+assert.equal(switched.run(), false);
+assert.equal(switched.window.__shviaPushToken, undefined);
+assert.equal(switched.window.__shviaPushStatus, "off");
+cases++;
+
 const p = page();
 p.run();
 p.run("granted", "dD9912");

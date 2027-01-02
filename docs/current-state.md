@@ -181,8 +181,9 @@ cancellation and repeated names; host staging tests do not prove device acceptan
 The [Swift plugin](../plugins/tauri-plugin-shvia-push/ios/Sources/ShviaPushPlugin.swift)
 adds APNs callbacks to the runtime AppDelegate, obtains a device token, presents
 foreground notifications (banner, sound and badge) and passes tap routes to Rust.
-The route is the notification payload's `route` key. It retains token/error state
-and pending cold-start routes. Existing runtime APNs selectors produce an error
+The route is the notification payload's `route` key. The plugin buffers the
+latest token or registration error and pending cold-start routes only until
+the native channel attaches. Existing runtime APNs selectors produce an error
 instead of being silently replaced. The page sees only a generic failure.
 
 The iPhone reports `__shviaPushPlatform='ios'` and `__shviaPushStatus` through
@@ -196,8 +197,12 @@ signals on this device.
 
 The older `content="on"` marker alone cannot start a request. On the first eligible
 page load after opt-in, the shell asks the OS for permission at most once per run.
-It reports `pending`, then `granted`, `denied` or `error`. Denial or failure does
-not start a retry loop. Relaunch after changing OS notification settings.
+After the first request, returning to the foreground or loading another
+eligible page reads the current notification settings without another prompt.
+The page clears its previous token while the check is `pending`. A denial
+or failure clears the in-memory token and reports `denied` or `error`.
+An undetermined decision reports `off`. A grant reports `granted` and
+registers with APNs if the app needs a token, including after reactivation.
 Rust holds the hexadecimal APNs token in process memory. The script rechecks
 the origin, opt-in and account at delivery, including on token rotation.
 Only an eligible page with permission receives `__shviaPushToken` and

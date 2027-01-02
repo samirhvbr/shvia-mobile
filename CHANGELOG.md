@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.0 - Refresh iPhone notification permission after returning from Settings
+
+- After the first eligible permission request, Chat can read the current iOS choice on focus and subsequent eligible loads. Denial, errors and renewed permission replace earlier status. Reading settings does not open a system prompt.
+
 ## 0.12.0 - Identify follow-up drafts after the first send
 
 - When a person types a follow-up while the first question awaits a receipt, a compatible Chat can move that edit to the assigned conversation after restart. Earlier comparisons stay in place.

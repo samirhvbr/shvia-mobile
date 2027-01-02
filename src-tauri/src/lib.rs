@@ -34,6 +34,9 @@ use tauri_plugin_shvia_push::ShviaPushExt;
 mod notification_permission;
 
 #[cfg(target_os = "ios")]
+use notification_permission::{Query as PushQuery, Trigger as PushTrigger};
+
+#[cfg(target_os = "ios")]
 type NotificationPermission = Mutex<notification_permission::Permission>;
 
 /// Face ID lock on or off, as the local shell last reported it (`trava_biometrica`). The
@@ -207,6 +210,42 @@ fn report_push<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
             let _ = w.eval(script);
         }
     }
+}
+
+/// Reconfirm the signed-in account and opt-in before querying iOS. The final
+/// delivery checks them again in case the person switched accounts meanwhile.
+#[cfg(target_os = "ios")]
+fn check_push<R: tauri::Runtime>(app: &tauri::AppHandle<R>, trigger: PushTrigger) {
+    let Some(webview) = app.get_webview_window("main") else {
+        return;
+    };
+    if !webview.url().is_ok_and(|u| recebe_script_da_casca(&u)) {
+        return;
+    }
+    let permission = app.state::<NotificationPermission>();
+    let Some(script) = permission.lock().unwrap().probe(trigger) else {
+        return;
+    };
+    let handle = app.clone();
+    let _ = webview.eval_with_callback(script, move |eligible| {
+        if eligible != "true" {
+            return;
+        }
+        let permission = handle.state::<NotificationPermission>();
+        let Some(query) = permission.lock().unwrap().begin(trigger) else {
+            return;
+        };
+        let handle = handle.clone();
+        std::thread::spawn(move || {
+            let result = match query {
+                PushQuery::Request => handle.shvia_push().request_permission(),
+                PushQuery::Settings { register } => handle.shvia_push().read_permission(register),
+            };
+            let status = result.as_ref().ok().map(|p| p.status.as_str());
+            handle.state::<NotificationPermission>().lock().unwrap().complete(status);
+            report_push(&handle);
+        });
+    });
 }
 
 /// The page's `saveFile` (ADR-005). The ShvIA web already asks `Ponte.tem('saveFile')` before
@@ -521,6 +560,8 @@ pub fn run() {
                         na_pagina(janela.app_handle(), "descobrir()");
                         #[cfg(target_os = "ios")]
                         offer_approval_taps(janela.app_handle());
+                        #[cfg(target_os = "ios")]
+                        check_push(janela.app_handle(), PushTrigger::Focus);
                     }
                     _ => {}
                 }
@@ -591,21 +632,7 @@ pub fn run() {
                             // Expose availability even before opt-in. Only an eligible, signed-in
                             // page with this account's explicit choice may ask the system.
                             #[cfg(target_os = "ios")]
-                            {
-                                let script = webview.state::<NotificationPermission>().lock().unwrap().script();
-                                let handle = webview.app_handle().clone();
-                                let _ = webview.eval_with_callback(script, move |r| {
-                                    if r == "true" && handle.state::<NotificationPermission>().lock().unwrap().begin() {
-                                        // The native prompt blocks until the person decides.
-                                        let handle = handle.clone();
-                                        std::thread::spawn(move || {
-                                            let granted = handle.shvia_push().request_permission().ok().map(|p| p.granted);
-                                            handle.state::<NotificationPermission>().lock().unwrap().complete(granted);
-                                            report_push(&handle);
-                                        });
-                                    }
-                                });
-                            }
+                            check_push(webview.app_handle(), PushTrigger::Load);
                         }
                     }
                 })
@@ -653,7 +680,7 @@ pub fn run() {
                 });
                 if app.shvia_push().watch_token(channel).is_err() {
                     *app.state::<NotificationPermission>().lock().unwrap() =
-                        notification_permission::Permission::Error;
+                        notification_permission::Permission::NoChannel;
                     report_push(app.handle());
                 }
             }
@@ -967,6 +994,27 @@ mod tests {
         assert!(swift.contains("let done = { DispatchQueue.main.async { completionHandler() } }"));
     }
 
+    /// Host-only source checks for the iOS wiring. Permission transitions run separately.
+    #[test]
+    fn returning_to_focus_checks_notification_settings_without_a_prompt() {
+        let rust = include_str!("lib.rs").split("#[cfg(test)]").next().unwrap();
+        let swift = include_str!("../../plugins/tauri-plugin-shvia-push/ios/Sources/ShviaPushPlugin.swift");
+        let on_focus = rust.split_once("tauri::WindowEvent::Focused(true) => {").unwrap().1;
+        assert!(on_focus.split_once("=> {}").unwrap().0.contains("check_push(janela.app_handle(), PushTrigger::Focus)"));
+        assert_eq!(swift.matches(".requestAuthorization(").count(), 1);
+        let refresh = swift.split_once("func readPermission(").unwrap().1;
+        assert!(refresh.contains(".getNotificationSettings"));
+        assert!(!refresh.contains(".requestAuthorization("));
+        assert!(refresh.contains(".denied") && refresh.contains(".authorized"));
+        assert!(swift.contains("registerForRemoteNotifications()"));
+        assert_eq!(rust.matches("request_permission()").count(), 1);
+        assert!(rust.contains("check_push(webview.app_handle(), PushTrigger::Load)"));
+        let callback = rust.split_once("webview.eval_with_callback(script, move |eligible|").unwrap().1;
+        let (_, guarded) = callback.split_once("if eligible != \"true\"").unwrap();
+        assert!(guarded.contains("permission.lock().unwrap().begin(trigger)"));
+        assert!(guarded.contains("handle.shvia_push().read_permission(register)"));
+    }
+
     /// A SOURCE check, declared as one: these arms compile only for a phone. Leaving covers, coming back relocks, and being
     /// active again uncovers. Without the last, the control center would leave the page covered.
     #[test]
@@ -986,10 +1034,6 @@ mod tests {
         assert!(activity.contains("setPickerReturn(picker.consume(SystemClock.elapsedRealtime()))\n    super.onResume()"));
         assert!(codigo.contains("Java_cloud_blue3_shvia_MainActivity_setPickerReturn"));
         assert!(codigo.contains("PICKER_RETURN.swap(false, Ordering::SeqCst)"));
-        // The eligible page and the one-prompt guard both have to agree.
-        assert_eq!(codigo.matches("request_permission()").count(), 1);
-        assert!(codigo.contains("webview.eval_with_callback(script, move |r| {"));
-        assert!(codigo.contains("if r == \"true\" && handle.state::<NotificationPermission>().lock().unwrap().begin()"));
     }
 
     fn internal(url: &str) -> bool {

@@ -21,6 +21,10 @@ struct WatchArgs: Decodable {
   let channel: Channel
 }
 
+struct SettingsArgs: Decodable {
+  let register: Bool
+}
+
 class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
   // O bloco C do class_addMethod não captura `self` do plugin diretamente —
   // referência estática (há um único plugin por app).
@@ -97,14 +101,23 @@ class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
   }
 
   private func deliverToken(_ hex: String) {
-    lastToken = hex
+    // Buffer only until the channel attaches. Rust owns the live token and
+    // drops it when Settings denies access or a permission check fails.
+    routeLock.lock()
+    let channel = tokenChannel
+    lastToken = channel == nil ? hex : nil
     lastError = nil
-    try? tokenChannel?.send(["type": "token", "token": hex])
+    routeLock.unlock()
+    try? channel?.send(["type": "token", "token": hex])
   }
 
   private func deliverError(_ message: String) {
-    lastError = message
-    try? tokenChannel?.send(["type": "error", "message": message])
+    routeLock.lock()
+    let channel = tokenChannel
+    lastToken = nil
+    lastError = channel == nil ? message : nil
+    routeLock.unlock()
+    try? channel?.send(["type": "error", "message": message])
   }
 
   private func deliverRoute(_ route: String) {
@@ -132,12 +145,16 @@ class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
     let args = try invoke.parseArgs(WatchArgs.self)
     routeLock.lock()
     tokenChannel = args.channel
+    let token = lastToken
+    let error = lastError
+    lastToken = nil
+    lastError = nil
     let taps = pendingRoutes
     pendingRoutes.removeAll()
     routeLock.unlock()
 
-    if let t = lastToken { try? tokenChannel?.send(["type": "token", "token": t]) }
-    if let e = lastError { try? tokenChannel?.send(["type": "error", "message": e]) }
+    if let t = token { try? args.channel.send(["type": "token", "token": t]) }
+    if let e = error { try? args.channel.send(["type": "error", "message": e]) }
     for tap in taps {
       let age = Date().timeIntervalSince(tap.tapped)
       guard age >= 0, age < 600 else { continue }
@@ -146,17 +163,42 @@ class ShviaPushPlugin: Plugin, UNUserNotificationCenterDelegate {
     invoke.resolve()
   }
 
-  /// Comando (Rust): pede a autorização e, concedida, registra no APNs.
-  /// Idempotente — permissão já decidida não gera novo prompt; o registro
-  /// re-executado só renova o token (e o servidor faz upsert por token).
-  @objc public func requestPermission(_ invoke: Invoke) throws {
-    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, _ in
-      if granted {
-        DispatchQueue.main.async {
-          UIApplication.shared.registerForRemoteNotifications()
-        }
+  private func granted(_ invoke: Invoke, register: Bool) {
+    if register {
+      DispatchQueue.main.async {
+        UIApplication.shared.registerForRemoteNotifications()
       }
-      invoke.resolve(["granted": granted])
+    }
+    invoke.resolve(["status": "granted"])
+  }
+
+  /// Only the first eligible page load may request permission.
+  @objc public func requestPermission(_ invoke: Invoke) throws {
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, error in
+      if error != nil {
+        invoke.reject("Notification authorization failed")
+      } else if granted {
+        self.granted(invoke, register: true)
+      } else {
+        invoke.resolve(["status": "denied"])
+      }
+    }
+  }
+
+  /// Returning from Settings must never display another authorization prompt.
+  @objc public func readPermission(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(SettingsArgs.self)
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+      switch settings.authorizationStatus {
+      case .authorized, .provisional, .ephemeral:
+        self.granted(invoke, register: args.register)
+      case .denied:
+        invoke.resolve(["status": "denied"])
+      case .notDetermined:
+        invoke.resolve(["status": "undetermined"])
+      @unknown default:
+        invoke.reject("Unknown notification authorization status")
+      }
     }
   }
 
