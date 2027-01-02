@@ -60,9 +60,11 @@ GitHub pages open externally. SSO through another identity provider leaves the
 allowed path set; there is no mobile deep-link callback to recover automatically.
 Test the organization's actual login path.
 
-Swift sends token/error/route events to Rust. Tokens live in memory, are delivered
-to the active WebView on receipt and reinjected on later ShvIA page loads. Web
-listens for `shvia:push-token` and calls `POST /push/token` with cookie/CSRF. Its
+Swift sends token/error/route events to Rust. Tokens live in memory. On each
+delivery or reload, [the consent check](current-state.md#ios-notifications)
+requires an eligible page and the current account's opt-in on this device.
+Web receives `shvia:push-status` for permission changes. It listens for
+`shvia:push-token` and calls `POST /push/token` with cookie/CSRF. Its
 logout flow attempts `DELETE /push/token`; network failure/server cleanup is a
 Web operational concern.
 
@@ -73,9 +75,15 @@ next ShvIA load. Since 0.7.14 the delivery script also checks the page's HTTPS
 protocol and hostname when it executes, covering navigation after the native URL
 check. `npm run prova:push` exercises that race with the included delivery function.
 Before that it evaluated into whatever page was current, GitHub's
-sign-in included (external review, 26/10/2026). Tap routes still act on the current
-page. Host tests check the filter in source; device acceptance during OAuth, logout
-and the biometric gate is still required.
+sign-in included (external review, 26/10/2026). A tapped approval uses
+`window.shviaOpenApproval(path)` on a compatible Chat page. A true result means
+the interface received the path. A false result keeps the tap pending. When
+the page also exposes `window.shviaApprovalState(path)`, the shell waits for
+`opened`, `discarded`, `expired` or `denied`. Pending reads, login and network
+errors retain the tap in memory within the original ten-minute limit.
+On older pages without a modal the shell waits for the standalone route to
+load. The server authorizes each request. Test OAuth, logout and the biometric
+gate on a device.
 
 The [server APNs contract](https://github.com/samirhvbr/shvia-web/blob/master/docs/PUSH/PUSH-APNS-20260716.md)
 owns provider credentials. The phone needs its signed push entitlement, user
@@ -95,3 +103,34 @@ project layout and touch controls largely belong to Web. Report both shell and
 Web versions so failures reach the right repository: inside the app, Web's top
 bar shows `v<web version> · app <shell version>`, and the splash shows the shell
 version alone.
+
+## Chat recovery contract since 0.9.0
+
+The Web implementation belongs to [shvia-web #1301](https://github.com/samirhvbr/shvia-web/pull/1301).
+On a main-window Chat load, `__shviaDraftsVersion` suppresses the legacy
+Chat handoff to session storage. At page readiness `shvia:drafts-ready`
+announces `window.shviaDrafts.version === 1`. Older clients retain the Web
+behavior. A missing bridge grants no durable recovery.
+
+`call({op: "open", ticket, owner})` redeems a single-use ticket within
+60 seconds at the same server. The response identifies the owner as a decimal
+string. The app checks that identity and retains the two opaque keys locally.
+A valid open returns a five-minute handle for this document, the opt-in state
+and the revision and draft of this scope, if any. Only Chat can use the
+handle. No central listing of saved text exists.
+
+- In 0.10.0, `window.shviaDrafts.pending === true` indicates support for
+  `call({op: "pending", handle})`. It returns a second scoped handle for a
+  send awaiting confirmation. The same account, document and expiration
+  apply. The request ID and send time are required on every write to that
+  slot. Removing one revision keeps the other slot. Forgetting a conversation
+  removes both slots. Clients without the flag only have the original slot.
+- `enable` begins saving for this account. `disable` erases it. `clear`
+  erases its drafts and retains the choice.
+- `write` and `remove` require the last revision or null for an empty slot.
+  `move` takes a second authorized handle and requires the target to be empty.
+- `forget` deletes the specified scope. `logout` revokes account recovery using
+  a fresh ticket or a matching identity already authorized in this process.
+- `expired` requires a new authorization. `conflict` requires a fresh read and
+  comparison. `disabled`, `limit` and `unavailable` never permit a plaintext
+  fallback. [Storage and device checks](storage.md) cover both platforms.

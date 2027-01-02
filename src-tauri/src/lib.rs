@@ -5,10 +5,8 @@
 //! ShvIA hospedado (`https://ai.shvia.org`). A partir daí a UI é o próprio
 //! Blade do ShvIA — "mesmas funções" (espelha a postura do SHVIA-DESKTOP).
 //!
-//! Postura de menor privilégio: o servidor é a fonte da verdade; o cliente não
-//! abre banco nem guarda segredo. **One native command reaches the remote page**, and
-//! only on the ShvIA hosts: `salvar_arquivo`, the page's download (ADR-005). It takes
-//! bytes and a name, never a path, and the system dialog decides where they go.
+//! The remote Chat can export a file (ADR-005) and request scoped draft recovery
+//! (ADR-006). No raw storage, platform key or native plugin is exposed to a page.
 //!
 //! **Mobile-only:** sem menu / multi-janela / geometria de janela (isso é
 //! desktop). A leitura em voz (TTS) usa o `speechSynthesis` nativo do WebView
@@ -23,18 +21,23 @@ use tauri_plugin_opener::OpenerExt;
 #[cfg(any(target_os = "ios", test))]
 mod ios_export;
 
+#[cfg(any(mobile, test))]
+mod drafts;
+#[cfg(mobile)]
+mod draft_bridge;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "ios")]
 use tauri_plugin_shvia_push::ShviaPushExt;
 
-/// Último device token do APNs (M3/push). Vive em estado da casca para ser
-/// REINJETADO em cada page load da página remota — o token pode chegar antes
-/// da página (cold start) ou a página pode recarregar depois do token.
-struct PushToken(Mutex<Option<String>>);
+#[cfg(any(target_os = "ios", test))]
+mod notification_permission;
 
-/// Asks for the permission to notify ONCE per run, and only on a page that says notices are served.
 #[cfg(target_os = "ios")]
-struct PushPermissionAsked(AtomicBool);
+use notification_permission::{Query as PushQuery, Trigger as PushTrigger};
+
+#[cfg(target_os = "ios")]
+type NotificationPermission = Mutex<notification_permission::Permission>;
 
 /// Face ID lock on or off, as the local shell last reported it (`trava_biometrica`). The
 /// preference lives in the local shell's `localStorage`, an origin this process cannot read,
@@ -46,61 +49,57 @@ struct TravaLigada(AtomicBool);
 /// send the webview back there.
 struct CascaLocal(Mutex<Option<tauri::Url>>);
 
-/// The page a tapped notice leads to, until it is on screen. The tap can come before the page exists (a cold start), with the
-/// lock in the way, or with the session over, and going at once lost it or, worse, opened it past the lock.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-struct RotaDoAviso(Mutex<Option<RotaPendente>>);
+#[cfg(any(target_os = "ios", test))]
+mod approval_taps;
 
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-struct RotaPendente {
-    rota: String,
-    desde: std::time::Instant,
-    /// Asked for once after a page finished loading. What comes back then is the server's answer, and it is not asked again:
-    /// a session that is over goes to the sign-in, which already leads to the page asked for.
-    pedida: bool,
+#[cfg(target_os = "ios")]
+type PendingTaps = Mutex<approval_taps::Queue>;
+
+/// Retry after the page or focus returns. The local gate and external sign-in
+/// pages never receive a tap. The page checks the cover before acknowledging it.
+#[cfg(target_os = "ios")]
+fn offer_approval_taps<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let taps = app.state::<PendingTaps>().lock().unwrap().pending(std::time::Instant::now());
+    for tap in taps {
+        offer_approval_tap(app, tap);
+    }
 }
 
-/// How long a tap still means «open this». An approval lives 15 minutes.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-const VALIDADE_DA_ROTA: std::time::Duration = std::time::Duration::from_secs(600);
-
-/// A ShvIA page finished loading: the route to open now, if one waits. It leaves the wait when its page is the one that loaded,
-/// when it was already asked for, or when it is too old.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-fn rota_ao_carregar(
-    espera: &mut Option<RotaPendente>,
-    url: &tauri::Url,
-    agora: std::time::Instant,
-) -> Option<String> {
-    let mut rota = espera.take()?;
-    let mut aqui = url.path().to_string();
-    if let Some(q) = url.query() {
-        aqui.push('?');
-        aqui.push_str(q);
+#[cfg(target_os = "ios")]
+fn offer_approval_tap<R: tauri::Runtime>(app: &tauri::AppHandle<R>, tap: approval_taps::Tap) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if !window.url().is_ok_and(|u| recebe_script_da_casca(&u)) {
+        return;
     }
-    if rota.pedida || aqui == rota.rota || agora.duration_since(rota.desde) > VALIDADE_DA_ROTA {
-        return None;
-    }
-    rota.pedida = true;
-    let abrir = rota.rota.clone();
-    *espera = Some(rota);
-    Some(abrir)
-}
-
-/// The route comes in the notice, which is not trusted: a simple path of the site, and nothing that could leave the string it
-/// is written in.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-fn rota_segura(rota: &str) -> bool {
-    rota.starts_with('/')
-        && !rota.starts_with("//")
-        && rota
-            .chars()
-            .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '\\' | '<' | '>' | '`'))
+    let handle = app.clone();
+    let _ = window.eval_with_callback(tap.script(), move |reply| {
+        let queue = handle.state::<PendingTaps>();
+        let bound = queue.lock().unwrap().bind(tap.id, &reply, std::time::Instant::now());
+        if let Some(bound) = bound {
+            offer_approval_tap(&handle, bound);
+        } else if queue.lock().unwrap().receipt(tap.id, &reply) {
+            // A network return or a free slot in the modal need not produce
+            // a focus or page-load event. Recheck locally without a new IPC.
+            let handle = handle.clone();
+            std::thread::spawn(move || {
+                let mut delay = 1;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(delay));
+                    if !handle.state::<PendingTaps>().lock().unwrap().retry_pending(std::time::Instant::now()) {
+                        break;
+                    }
+                    offer_approval_taps(&handle);
+                    delay = (delay * 2).min(8);
+                }
+            });
+        }
+    });
 }
 
 /// Called by the local shell only. The `default` capability (local pages) allows it; the
-/// `servidor-shvia` capability, the only one with `remote` URLs, allows `salvar_arquivo`
-/// and nothing else, so the ShvIA page cannot reach this (ADR-005).
+/// remote capability only grants file export and scoped drafts (ADR-005 and ADR-006).
 #[tauri::command]
 fn trava_biometrica(ligada: bool, trava: tauri::State<'_, TravaLigada>) {
     trava.0.store(ligada, Ordering::SeqCst);
@@ -127,16 +126,30 @@ fn alvo_da_retrava(casca: &tauri::Url, atual: &tauri::Url) -> Option<String> {
     Some(alvo.to_string())
 }
 
-/// The page decides whether to go (`trancar` in pagina.js), because only it knows one thing: a screen of the system that was
-/// just opened over the app and hands something back. A page still loading has no script yet, and goes.
+/// Android's MainActivity reports whether this exact resume has a picker result.
+/// A fresh resume always writes its own value before Wry posts the event. Neither
+/// a Web click nor a failed launch can skip the next biometric prompt.
+#[cfg(target_os = "android")]
+static PICKER_RETURN: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "android")]
+#[export_name = "Java_cloud_blue3_shvia_MainActivity_setPickerReturn"]
+pub extern "system" fn set_picker_return(
+    _env: *mut std::ffi::c_void,
+    _activity: *mut std::ffi::c_void,
+    matched: u8,
+) {
+    PICKER_RETURN.store(matched != 0, Ordering::SeqCst);
+}
+
+/// A page that is still loading can go straight to the gate without its script.
 // Only the mobile `Resumed` handler calls these; on the host they are reached by tests.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn retrava_js(alvo: &str) -> String {
     format!("(function(c){{c?c.trancar({alvo:?}):location.replace({alvo:?})}})(window.__shviaCasca);")
 }
 
-/// What the shell adds to a ShvIA page about leaving the app and coming back: the cover, the relock with the return it
-/// spares on Android, and on the iPhone the links that ask for a window.
+/// The cover and lock on both systems, plus same-window links on the iPhone.
 fn pagina_js() -> String {
     format!("({})({});", include_str!("pagina.js"), cfg!(target_os = "ios"))
 }
@@ -166,6 +179,11 @@ fn na_pagina<R: tauri::Runtime>(app: &tauri::AppHandle<R>, acao: &str) {
 // Only the mobile `Resumed` handler calls these; on the host they are reached by tests.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn retravar<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    #[cfg(target_os = "android")]
+    if PICKER_RETURN.swap(false, Ordering::SeqCst) {
+        na_pagina(app, "descobrir()");
+        return;
+    }
     if !app.state::<TravaLigada>().0.load(Ordering::SeqCst) {
         return;
     }
@@ -183,23 +201,52 @@ fn retravar<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     }
 }
 
-/// JS que entrega o token à página remota. O front do ShvIA web
-/// (`registerPushToken` no app.js) escuta o evento e faz o POST /push/token
-/// com a sessão. Token validado como hex antes de entrar no JS.
-fn push_token_js(token: &str) -> Option<String> {
-    if token.is_empty() || !token.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
+/// Rust checks the URL now. The script checks the origin, account and opt-in again at evaluation time.
+#[cfg(target_os = "ios")]
+fn report_push<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(w) = app.get_webview_window("main") {
+        if w.url().is_ok_and(|u| recebe_script_da_casca(&u)) {
+            let script = app.state::<NotificationPermission>().lock().unwrap().script();
+            let _ = w.eval(script);
+        }
     }
-    Some(format!(
-        "({})('{token}',{SERVER_HOSTS:?});",
-        include_str!("push_token.js")
-    ))
 }
 
-/// Whether the server delivers native notices to whoever is on this page.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-const AVISOS_SERVIDOS_JS: &str =
-    r#"!!document.querySelector('meta[name="shvia-native-push"][content="on"]')"#;
+/// Reconfirm the signed-in account and opt-in before querying iOS. The final
+/// delivery checks them again in case the person switched accounts meanwhile.
+#[cfg(target_os = "ios")]
+fn check_push<R: tauri::Runtime>(app: &tauri::AppHandle<R>, trigger: PushTrigger) {
+    let Some(webview) = app.get_webview_window("main") else {
+        return;
+    };
+    if !webview.url().is_ok_and(|u| recebe_script_da_casca(&u)) {
+        return;
+    }
+    let permission = app.state::<NotificationPermission>();
+    let Some(script) = permission.lock().unwrap().probe(trigger) else {
+        return;
+    };
+    let handle = app.clone();
+    let _ = webview.eval_with_callback(script, move |eligible| {
+        if eligible != "true" {
+            return;
+        }
+        let permission = handle.state::<NotificationPermission>();
+        let Some(query) = permission.lock().unwrap().begin(trigger) else {
+            return;
+        };
+        let handle = handle.clone();
+        std::thread::spawn(move || {
+            let result = match query {
+                PushQuery::Request => handle.shvia_push().request_permission(),
+                PushQuery::Settings { register } => handle.shvia_push().read_permission(register),
+            };
+            let status = result.as_ref().ok().map(|p| p.status.as_str());
+            handle.state::<NotificationPermission>().lock().unwrap().complete(status);
+            report_push(&handle);
+        });
+    });
+}
 
 /// The page's `saveFile` (ADR-005). The ShvIA web already asks `Ponte.tem('saveFile')` before
 /// a download and sends `{name, dataBase64}`: the page holds the authenticated session and reads
@@ -214,11 +261,10 @@ const PONTE_SALVAR_JS: &str = r#"(function () {
   if (typeof p.saveFile === 'function') return;
   p.saveFile = function (a) {
     a = a || {};
-    if (window.__shviaCasca) window.__shviaCasca.outraTela();
     return window.__TAURI_INTERNALS__.invoke('salvar_arquivo', {
       nome: String(a.name || ''),
       dadosBase64: String(a.dataBase64 || '')
-    }).catch(function (e) { window.__shviaSeletorEm = 0; throw e; });
+    });
   };
 })();"#;
 
@@ -420,7 +466,7 @@ fn e_login_do_github(url: &tauri::Url) -> bool {
     p == "/login" || p.starts_with("/login/") || p == "/session" || p.starts_with("/sessions/")
 }
 
-/// Which pages get the shell's script (version, offline banner, picker mark, push token):
+/// Which pages get the shell's script (version, offline banner, cover, push token):
 /// the ShvIA server only. It used to be "every page that is not the local shell", which was
 /// the same thing while nothing else loaded inside the app. With GitHub's sign-in inside it,
 /// that rule would hand the push token to github.com.
@@ -468,13 +514,12 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init());
 
-    // Biometria (M3/ADR-002): plugin **mobile-only** — o crate é `#![cfg(mobile)]`
-    // e nem existe no host (por isso o registro fica atrás de `#[cfg(mobile)]`).
-    // Expõe `authenticate`/`status` à página LOCAL (`src/`), que faz o gate Face
-    // ID antes de navegar pro ShvIA remoto. A página remota segue sem acesso nativo.
+    // Biometric authentication belongs to the bundled page. Only Rust can call the draft plugin.
     #[cfg(mobile)]
     {
-        builder = builder.plugin(tauri_plugin_biometric::init());
+        builder = builder.plugin(tauri_plugin_biometric::init())
+            .plugin(tauri_plugin_shvia_drafts::init())
+            .manage(draft_bridge::State::default());
     }
 
     // Push (M3/ADR-002): plugin interno iOS-only. O token do APNs sobe do
@@ -486,8 +531,14 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_shvia_push::init());
     }
 
+    #[cfg(mobile)]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        trava_biometrica, salvar_arquivo, draft_bridge::mobile_draft
+    ]);
+    #[cfg(not(mobile))]
+    let builder = builder.invoke_handler(tauri::generate_handler![trava_biometrica, salvar_arquivo]);
+
     builder
-        .invoke_handler(tauri::generate_handler![trava_biometrica, salvar_arquivo])
         .on_window_event(|janela, evento| {
             // Mobile only: `Resumed` is Android's `onResume` and iOS's `sceneWillEnterForeground`
             // (the app declares the scene manifest, and tao 0.37.1 raises `Resumed` from that
@@ -495,11 +546,30 @@ pub fn run() {
             // without scenes). The Face ID prompt itself does not fire it.
             #[cfg(mobile)]
             {
+                let drafts = janela.state::<draft_bridge::State>();
+                if matches!(evento, tauri::WindowEvent::Suspended) {
+                    drafts.cover(true);
+                } else if matches!(evento, tauri::WindowEvent::Focused(true)) {
+                    drafts.cover(false);
+                }
                 match evento {
                     tauri::WindowEvent::Suspended => cobrir(janela.app_handle()),
                     tauri::WindowEvent::Resumed => retravar(janela.app_handle()),
                     // After `Resumed` when the app comes from the background; alone when it was only inactive.
-                    tauri::WindowEvent::Focused(true) => na_pagina(janela.app_handle(), "descobrir()"),
+                    tauri::WindowEvent::Focused(true) => {
+                        // Android can focus the Activity before the local shell even exists.
+                        // Only a suspended, locked page can have a cover to remove.
+                        #[cfg(target_os = "android")]
+                        if janela.state::<TravaLigada>().0.load(Ordering::SeqCst) {
+                            na_pagina(janela.app_handle(), "descobrir()");
+                        }
+                        #[cfg(target_os = "ios")]
+                        na_pagina(janela.app_handle(), "descobrir()");
+                        #[cfg(target_os = "ios")]
+                        offer_approval_taps(janela.app_handle());
+                        #[cfg(target_os = "ios")]
+                        check_push(janela.app_handle(), PushTrigger::Focus);
+                    }
                     _ => {}
                 }
             }
@@ -509,16 +579,20 @@ pub fn run() {
             }
         })
         .setup(|app| {
-            app.manage(PushToken(Mutex::new(None)));
             app.manage(TravaLigada(AtomicBool::new(false)));
             app.manage(CascaLocal(Mutex::new(None)));
-            app.manage(RotaDoAviso(Mutex::new(None)));
             #[cfg(target_os = "ios")]
-            app.manage(PushPermissionAsked(AtomicBool::new(false)));
+            app.manage(PendingTaps::default());
+            #[cfg(target_os = "ios")]
+            app.manage(NotificationPermission::default());
 
             let handle = app.handle().clone();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("ShvIA")
+            let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            // The Web page must know before its first input handler that a protected adapter exists.
+            // This early marker grants no native command and carries no account data.
+            #[cfg(mobile)]
+            let main = main.initialization_script(draft_bridge::marker());
+            main.title("ShvIA")
                 .on_navigation(move |url| {
                     if is_internal(url) || e_login_do_github(url) || e_quadro_da_pagina(url) {
                         return true;
@@ -533,6 +607,10 @@ pub fn run() {
                 // Também expõe a versão da casca (`window.__shviaShellVersion`)
                 // para o ShvIA web poder exibi-la junto da versão do servidor.
                 .on_page_load(|webview, payload| {
+                    #[cfg(mobile)]
+                    if let PageLoadEvent::Started = payload.event() {
+                        webview.state::<draft_bridge::State>().navigate();
+                    }
                     if let PageLoadEvent::Finished = payload.event() {
                         let host = payload.url().host_str().unwrap_or_default().to_owned();
                         if host == "localhost" || host == "tauri.localhost" {
@@ -543,51 +621,25 @@ pub fn run() {
                             casca.set_fragment(None);
                             *webview.state::<CascaLocal>().0.lock().unwrap() = Some(casca);
                         } else if recebe_script_da_casca(payload.url()) {
-                            let mut js = format!(
+                            let js = format!(
                                 "window.__shviaShellVersion={:?};{}{}{}",
                                 env!("CARGO_PKG_VERSION"),
                                 OFFLINE_BANNER_JS,
                                 pagina_js(),
                                 PONTE_SALVAR_JS
                             );
-                            // Token de push conhecido? Reinjetar a cada load —
-                            // o front (registerPushToken) é idempotente.
-                            if let Some(tok) =
-                                webview.state::<PushToken>().0.lock().unwrap().clone()
-                            {
-                                if let Some(tjs) = push_token_js(&tok) {
-                                    js.push_str(&tjs);
-                                }
-                            }
-                            // A tapped notice still waiting for its page. After the page script, which knows about the lock.
-                            if let Some(rota) = rota_ao_carregar(
-                                &mut webview.state::<RotaDoAviso>().0.lock().unwrap(),
-                                payload.url(),
-                                std::time::Instant::now(),
-                            ) {
-                                js.push_str(&format!("window.__shviaCasca.abrir({rota:?});"));
-                            }
                             let _ = webview.eval(js);
-
-                            // Ask for permission to notify only on a page that says the server delivers native notices
-                            // (`shvia-native-push`, on the signed-in chat page while the switch is on). iOS shows the
-                            // question once. Until 0.7.16 it was asked on the first page, the sign-in included, for
-                            // notices nobody sent. `requestPermission` BLOCKS until the person decides, so it has its
-                            // own thread.
-                            #[cfg(target_os = "ios")]
-                            {
-                                let wv = webview.clone();
-                                let _ = webview.eval_with_callback(AVISOS_SERVIDOS_JS, move |r| {
-                                    if r == "true"
-                                        && !wv.state::<PushPermissionAsked>().0.swap(true, Ordering::SeqCst)
-                                    {
-                                        let wv = wv.clone();
-                                        std::thread::spawn(move || {
-                                            let _ = wv.shvia_push().request_permission();
-                                        });
-                                    }
-                                });
+                            #[cfg(mobile)]
+                            if let Some(script) = webview.state::<draft_bridge::State>().script(payload.url()) {
+                                let _ = webview.eval(script);
                             }
+                            #[cfg(target_os = "ios")]
+                            offer_approval_taps(webview.app_handle());
+
+                            // Expose availability even before opt-in. Only an eligible, signed-in
+                            // page with this account's explicit choice may ask the system.
+                            #[cfg(target_os = "ios")]
+                            check_push(webview.app_handle(), PushTrigger::Load);
                         }
                     }
                 })
@@ -607,49 +659,37 @@ pub fn run() {
                     };
                     match v.get("type").and_then(|t| t.as_str()) {
                         Some("token") => {
-                            if let Some(tok) = v.get("token").and_then(|t| t.as_str()) {
-                                if let Some(js) = push_token_js(tok) {
-                                    *handle.state::<PushToken>().0.lock().unwrap() =
-                                        Some(tok.to_string());
-                                    // Only into a ShvIA page, like the page-load injection
-                                    // (`recebe_script_da_casca`). The token arrives on its own
-                                    // schedule and could land while GitHub's sign-in is on screen
-                                    // (external review, 26/10/2026). It is stored above, so the
-                                    // next ShvIA load injects it anyway.
-                                    if let Some(w) = handle.get_webview_window("main") {
-                                        if w.url().is_ok_and(|u| recebe_script_da_casca(&u)) {
-                                            let _ = w.eval(js);
-                                        }
-                                    }
-                                }
-                            }
+                            let token = v.get("token").and_then(|t| t.as_str()).unwrap_or_default();
+                            handle.state::<NotificationPermission>().lock().unwrap().receive(token);
+                            report_push(&handle);
                         }
                         Some("route") => {
-                            // A tapped notice. It waits in `RotaDoAviso` until its page loads, and is tried now, for when
-                            // the app was already open with nothing in the way.
-                            if let Some(rota) = v.get("route").and_then(|r| r.as_str()) {
-                                if rota_segura(rota) {
-                                    *handle.state::<RotaDoAviso>().0.lock().unwrap() = Some(RotaPendente {
-                                        rota: rota.to_string(),
-                                        desde: std::time::Instant::now(),
-                                        pedida: false,
-                                    });
-                                    na_pagina(&handle, &format!("abrir({rota:?})"));
+                            if let Some(path) = v.get("route").and_then(|r| r.as_str()) {
+                                let age = v.get("ageMs").and_then(|n| n.as_u64()).unwrap_or(0);
+                                let added = handle.state::<PendingTaps>().lock().unwrap().push(
+                                    path,
+                                    std::time::Duration::from_millis(age),
+                                    std::time::Instant::now(),
+                                );
+                                if added {
+                                    offer_approval_taps(&handle);
                                 }
                             }
                         }
                         Some("error") => {
-                            // Sem token não há push; o app segue normal.
-                            eprintln!(
-                                "shvia-push: {}",
-                                v.get("message").and_then(|m| m.as_str()).unwrap_or("erro")
-                            );
+                            *handle.state::<NotificationPermission>().lock().unwrap() =
+                                notification_permission::Permission::Error;
+                            report_push(&handle);
                         }
                         _ => {}
                     }
                     Ok(())
                 });
-                let _ = app.shvia_push().watch_token(channel);
+                if app.shvia_push().watch_token(channel).is_err() {
+                    *app.state::<NotificationPermission>().lock().unwrap() =
+                        notification_permission::Permission::NoChannel;
+                    report_push(app.handle());
+                }
             }
 
             Ok(())
@@ -667,8 +707,7 @@ pub fn run() {
 mod tests {
     use super::{
         alvo_da_retrava, decodificar_ate, e_login_do_github, e_quadro_da_pagina, is_internal, nome_seguro,
-        pagina_js, push_token_js, recebe_script_da_casca, retrava_js, rota_ao_carregar, rota_segura,
-        RotaPendente, PONTE_SALVAR_JS, SERVER_HOSTS, VALIDADE_DA_ROTA,
+        pagina_js, recebe_script_da_casca, retrava_js, PONTE_SALVAR_JS, SERVER_HOSTS,
     };
 
     /// The page supplies the name, so it is cleaned, never trusted as a path.
@@ -712,6 +751,25 @@ mod tests {
         assert!(codigo.contains("pagina_js(),\n                                PONTE_SALVAR_JS"));
     }
 
+    #[test]
+    fn android_excludes_private_state_from_cloud_and_device_transfer() {
+        let manifest = include_str!("../gen/android/app/src/main/AndroidManifest.xml");
+        assert!(manifest.contains(r#"android:allowBackup="false""#));
+        assert!(manifest.contains(r#"android:dataExtractionRules="@xml/data_extraction_rules""#));
+        let rules = include_str!("../gen/android/app/src/main/res/xml/data_extraction_rules.xml");
+        for section in ["cloud-backup", "device-transfer"] {
+            let (_, after) = rules.split_once(&format!("<{section}>")).unwrap();
+            let (body, _) = after.split_once(&format!("</{section}>")).unwrap();
+            for domain in [
+                "root", "file", "database", "sharedpref", "external", "device_root",
+                "device_file", "device_database", "device_sharedpref",
+            ] {
+                let rule = format!(r#"<exclude domain="{domain}" path="." />"#);
+                assert!(body.contains(&rule), "{domain} was missing from {section}");
+            }
+        }
+    }
+
     /// What the Android manifest asks for, read from the file the build uses. Voice dictation and
     /// "attach a photo" reach the WebView's `onPermissionRequest`, which asks Android at run time —
     /// and Android drops the request when the permission is not declared. It was not (INTERNET
@@ -751,11 +809,10 @@ mod tests {
         );
     }
 
-    /// ADR-005's fence, read from the capability files the build uses: exactly one capability
-    /// has remote URLs, they are the ShvIA hosts, and it grants `salvar_arquivo` and nothing
-    /// else. No capability grants a `dialog:` or `fs:` permission to any page.
+    /// The sole remote capability grants only ADR-005 and ADR-006 on main.
+    /// Both native storage and the system dialog remain private to Rust.
     #[test]
-    fn so_o_servidor_alcanca_o_salvar_e_nada_mais() {
+    fn only_the_main_shvia_window_gets_export_and_scoped_drafts() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
         let mut remotas = Vec::new();
         for entrada in std::fs::read_dir(&dir).expect("capabilities/") {
@@ -765,7 +822,7 @@ mod tests {
             for p in cap["permissions"].as_array().expect("permissions") {
                 let p = p.as_str().unwrap_or_default();
                 assert!(
-                    !p.starts_with("dialog:") && !p.starts_with("fs:"),
+                    !p.starts_with("dialog:") && !p.starts_with("fs:") && !p.starts_with("shvia-drafts:"),
                     "{} grants {p} to a page",
                     caminho.display()
                 );
@@ -785,7 +842,8 @@ mod tests {
             .collect();
         let esperadas: Vec<String> = SERVER_HOSTS.iter().map(|h| format!("https://{h}/*")).collect();
         assert_eq!(urls, esperadas, "the remote URLs drifted from SERVER_HOSTS");
-        assert_eq!(cap["permissions"], serde_json::json!(["allow-salvar-arquivo"]));
+        assert_eq!(cap["windows"], serde_json::json!(["main"]));
+        assert_eq!(cap["permissions"], serde_json::json!(["allow-salvar-arquivo", "allow-mobile-draft"]));
     }
 
     /// GitHub's sign-in, consent and two-factor steps stay in the app, so the OAuth round
@@ -864,16 +922,6 @@ mod tests {
         assert!(!recebe_script_da_casca(&url("tauri://localhost/index.html")));
     }
 
-    #[test]
-    fn token_de_push_usa_a_guarda_no_contexto_da_pagina() {
-        for invalid in ["", "xyz", "aa';alert(1);//"] {
-            assert!(push_token_js(invalid).is_none());
-        }
-        let js = push_token_js("aB012f").unwrap();
-        assert!(js.starts_with(&format!("({}", include_str!("push_token.js"))));
-        assert!(js.ends_with(&format!(")('aB012f',{SERVER_HOSTS:?});")));
-    }
-
     fn url(u: &str) -> tauri::Url {
         u.parse().expect("url de teste válida")
     }
@@ -918,34 +966,13 @@ mod tests {
         assert!(pagina_js().starts_with("(// What the shell adds") && pagina_js().ends_with(")(false);"));
     }
 
-    /// A tapped notice opens its page once: not past a page that is already it, not again when the server sent it elsewhere (a
-    /// session that is over goes to the sign-in, which leads back by itself), and not long after the tap.
+    /// Swift and Rust agree on the pending tap, including time already spent
+    /// waiting for the APNs channel. A source check. Swift needs Xcode.
     #[test]
-    fn a_rota_do_aviso_espera_a_pagina_e_abre_uma_vez() {
-        let rota = "/aprovacao/00000000-0000-4000-8000-000000000001";
-        let agora = std::time::Instant::now();
-        let nova = || Some(RotaPendente { rota: rota.into(), desde: agora, pedida: false });
-        let em = |p: &str| url(&format!("https://ai.shvia.org{p}"));
-
-        let mut espera = nova();
-        assert_eq!(rota_ao_carregar(&mut espera, &em("/chat"), agora).as_deref(), Some(rota), "unlocked, the chat loaded");
-        assert!(rota_ao_carregar(&mut espera, &em(rota), agora).is_none() && espera.is_none(), "it arrived");
-
-        let mut espera = nova();
-        assert!(rota_ao_carregar(&mut espera, &em("/chat"), agora).is_some());
-        assert!(rota_ao_carregar(&mut espera, &em("/login"), agora).is_none() && espera.is_none(), "no second try, no loop");
-
-        let mut espera = nova();
-        let tarde = agora + VALIDADE_DA_ROTA + std::time::Duration::from_secs(1);
-        assert!(rota_ao_carregar(&mut espera, &em("/chat"), tarde).is_none() && espera.is_none(), "too old");
-        assert!(rota_ao_carregar(&mut None, &em("/chat"), agora).is_none());
-    }
-
-    #[test]
-    fn a_rota_do_aviso_e_um_caminho_do_site_e_nada_mais() {
-        assert!(rota_segura("/aprovacao/1?x=2"));
-        for r in ["https://evil.test/", "//evil.test/", "aprovacao/1", "/a\"b", "/a'b", "/a\\b", "/a<b", "/a`b", "/a b", "/a\nb", ""] {
-            assert!(!rota_segura(r), "{r:?}");
+    fn a_cold_launch_keeps_the_route_and_its_age() {
+        let swift = include_str!("../../plugins/tauri-plugin-shvia-push/ios/Sources/ShviaPushPlugin.swift");
+        for term in ["pendingRoutes", "pendingRoutes.count == 8", "\"ageMs\"", "UUID(uuidString:"] {
+            assert!(swift.contains(term), "{term}");
         }
     }
 
@@ -974,6 +1001,27 @@ mod tests {
         assert!(swift.contains("let done = { DispatchQueue.main.async { completionHandler() } }"));
     }
 
+    /// Host-only source checks for the iOS wiring. Permission transitions run separately.
+    #[test]
+    fn returning_to_focus_checks_notification_settings_without_a_prompt() {
+        let rust = include_str!("lib.rs").split("#[cfg(test)]").next().unwrap();
+        let swift = include_str!("../../plugins/tauri-plugin-shvia-push/ios/Sources/ShviaPushPlugin.swift");
+        let on_focus = rust.split_once("tauri::WindowEvent::Focused(true) => {").unwrap().1;
+        assert!(on_focus.split_once("=> {}").unwrap().0.contains("check_push(janela.app_handle(), PushTrigger::Focus)"));
+        assert_eq!(swift.matches(".requestAuthorization(").count(), 1);
+        let refresh = swift.split_once("func readPermission(").unwrap().1;
+        assert!(refresh.contains(".getNotificationSettings"));
+        assert!(!refresh.contains(".requestAuthorization("));
+        assert!(refresh.contains(".denied") && refresh.contains(".authorized"));
+        assert!(swift.contains("registerForRemoteNotifications()"));
+        assert_eq!(rust.matches("request_permission()").count(), 1);
+        assert!(rust.contains("check_push(webview.app_handle(), PushTrigger::Load)"));
+        let callback = rust.split_once("webview.eval_with_callback(script, move |eligible|").unwrap().1;
+        let (_, guarded) = callback.split_once("if eligible != \"true\"").unwrap();
+        assert!(guarded.contains("permission.lock().unwrap().begin(trigger)"));
+        assert!(guarded.contains("handle.shvia_push().read_permission(register)"));
+    }
+
     /// A SOURCE check, declared as one: these arms compile only for a phone. Leaving covers, coming back relocks, and being
     /// active again uncovers. Without the last, the control center would leave the page covered.
     #[test]
@@ -982,13 +1030,17 @@ mod tests {
         for braco in [
             "tauri::WindowEvent::Suspended => cobrir(janela.app_handle()),",
             "tauri::WindowEvent::Resumed => retravar(janela.app_handle()),",
-            "tauri::WindowEvent::Focused(true) => na_pagina(janela.app_handle(), \"descobrir()\"),",
+            "tauri::WindowEvent::Focused(true) => {",
+            "na_pagina(janela.app_handle(), \"descobrir()\");",
+            "offer_approval_taps(janela.app_handle());",
         ] {
             assert!(codigo.contains(braco), "{braco}");
         }
-        // iOS asks for the permission to notify once: only on a page that says notices are served.
-        assert_eq!(codigo.matches("request_permission()").count(), 1);
-        assert!(codigo.contains("webview.eval_with_callback(AVISOS_SERVIDOS_JS, move |r| {"));
+        // The Kotlin callback sets the latch before Wry can emit the resume.
+        let activity = include_str!("../gen/android/app/src/main/java/cloud/blue3/shvia/MainActivity.kt");
+        assert!(activity.contains("setPickerReturn(picker.consume(SystemClock.elapsedRealtime()))\n    super.onResume()"));
+        assert!(codigo.contains("Java_cloud_blue3_shvia_MainActivity_setPickerReturn"));
+        assert!(codigo.contains("PICKER_RETURN.swap(false, Ordering::SeqCst)"));
     }
 
     fn internal(url: &str) -> bool {

@@ -11,6 +11,7 @@ shipped.
 | Document | Use it for |
 |---|---|
 | [Current state](current-state.md) | Architecture, platform matrix, native commands, local data and limits |
+| [Protected drafts](storage.md) | Storage boundaries, platform keys, recovery and device checks |
 | [Development](development.md) | Clean checkout, toolchains, host checks and native development |
 | [Integration](integration.md) | Web/Desktop/Workspace ownership, Remote Code and cross-service contracts |
 | [Operations](operations.md) | Versions, generated projects, signing, binary inspection and distribution |

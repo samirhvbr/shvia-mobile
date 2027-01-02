@@ -19,13 +19,20 @@ android {
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "cloud.blue3.shvia"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 24
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    // Only the isolated renderer test opts in. Leave ordinary debug and release builds intact.
+    val offlineRendererTest = providers.gradleProperty("offlineRendererTest").orNull == "true"
+    if (offlineRendererTest) {
+        sourceSets.getByName("debug").manifest.srcFile("src/rendererTest/AndroidManifest.xml")
+    }
     buildTypes {
         getByName("debug") {
+            if (offlineRendererTest) applicationIdSuffix = ".dev"
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
@@ -64,8 +71,8 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.1.4")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
 }
 
 apply(from = "tauri.build.gradle.kts")

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="webview_interrupted">A página do ShvIA foi interrompida</string>
+    <string name="webview_retry_hint">Você pode abrir o ShvIA de novo sem reenviar mensagens.</string>
+    <string name="webview_retry">Tentar novamente</string>
+</resources>

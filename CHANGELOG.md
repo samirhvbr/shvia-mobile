@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.13.2 - Recover from an Android WebView renderer exit
+
+- On Android 8 and later, a lost WebView renderer now leaves a native retry screen. Tapping retry opens a fresh local shell without replaying a message. Late permission and file picker results cannot reach the retired view or skip the next lock.
+
+## 0.13.2 - Exercise WebView recovery on an offline Android emulator
+
+- The optional Android workflow runs the renderer regression on an accelerated API 35 emulator. Its disposable debug app has a separate ID and no Internet permission. The test checks the local page before and after manual retry.
+
+## 0.13.2 - Report recovery results before closing the last Android activity
+
+- The isolated renderer test lets Android stop the process after JUnit reports. This prevents a normal Tauri exit during test cleanup from being recorded as a crash on slower devices.
+
+## 0.13.1 - Handle late Android WebView replies without aborting startup
+
+- Skip the initial focus lookup before the local shell has loaded. An Android WebView that takes longer than the caller's timeout to return a URL can now finish starting without a panic. An unavailable URL cannot authorize access to Chat.
+
+## 0.13.0 - Refresh iPhone notification permission after returning from Settings
+
+- After the first eligible permission request, Chat can read the current iOS choice on focus and subsequent eligible loads. Denial, errors and renewed permission replace earlier status. Reading settings does not open a system prompt.
+
+## 0.12.0 - Identify follow-up drafts after the first send
+
+- When a person types a follow-up while the first question awaits a receipt, a compatible Chat can move that edit to the assigned conversation after restart. Earlier comparisons stay in place.
+
+## 0.11.0 - Keep queued questions separate and wait for confirmed deletion
+
+- A compatible Chat can save each queued text and its delivery state under the same opt-in, scope, size and time limits as other drafts. On restart, the person reviews each question before sending it.
+- A short-lived deletion handle lets Chat clear the device copy only once the server confirms deletion, even for a conversation in the sidebar.
+
+## 0.10.0 - Keep an unconfirmed send separate from unfinished Chat text
+
+- A compatible Chat can check the original request even if another draft is awaiting comparison or the person has typed the next question. The pending send shares the same account, conversation, opt-in and storage limits. Its expiration is independent of subsequent edits.
+
+## 0.9.0 - Offer protected recovery of unfinished Chat text on this phone
+
+- Recovery starts off. An opted-in account can recover its own unfinished text for up to 24 hours after a restart. Anonymous chats, attachment contents and filenames never enter the protected store.
+- The signed-in page can request a short-lived scope for one conversation. The app verifies it with the same server before opening that scope. A late delivery receipt cannot erase a newer edit.
+- Disabling recovery, signing out or clearing all drafts can remove saved text. A device storage or permission failure keeps the editor usable and never falls back to persistent plaintext.
+- Update the host D-Bus dependency to zbus 5.19.3 for the advisory check.
+
+## 0.8.0 - Keep Chat open during phone approvals and ask before enabling iPhone notices
+
+- Approval taps wait for the lock and the signed-in page. A compatible Chat can review the request without losing its composer. A receipt for a tap never means a decision was made.
+- An iPhone asks for notification permission only after this account opts in on this device. The Web page can distinguish permission, registration and revocation.
+- Android skips the lock only for a matching picker result. A click on a file field alone cannot skip the next lock.
+- Android backup and device transfer exclude private application state. The remote command list is unchanged. No persistent draft reader, signing identity or notification service is enabled by this build.
+
 ## 0.7.19 - The button and the tap of a notice work with the app closed
 
 The app told iOS who answers for its notices when the screen was created. iOS wakes a closed app

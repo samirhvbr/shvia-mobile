@@ -47,7 +47,12 @@ struct WatchPayload {
 
 #[derive(serde::Deserialize)]
 pub struct PermissionResponse {
-    pub granted: bool,
+    pub status: String,
+}
+
+#[derive(Serialize)]
+struct SettingsPayload {
+    register: bool,
 }
 
 impl<R: Runtime> ShviaPush<R> {
@@ -61,12 +66,17 @@ impl<R: Runtime> ShviaPush<R> {
             .map_err(Into::into)
     }
 
-    /// Pede a autorização de notificação ao usuário e, concedida, chama
-    /// `registerForRemoteNotifications` (na main thread, no lado Swift).
-    /// Idempotente: se já decidida, o iOS não mostra prompt de novo.
+    /// Request authorization once for an eligible page that opted in.
     pub fn request_permission(&self) -> Result<PermissionResponse> {
         self.0
             .run_mobile_plugin("requestPermission", ())
+            .map_err(Into::into)
+    }
+
+    /// Read Settings without asking again. Retry APNs registration only if needed.
+    pub fn read_permission(&self, register: bool) -> Result<PermissionResponse> {
+        self.0
+            .run_mobile_plugin("readPermission", SettingsPayload { register })
             .map_err(Into::into)
     }
 }
