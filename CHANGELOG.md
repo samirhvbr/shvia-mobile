@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0 - Identify follow-up drafts after the first send
+
+- When a person types a follow-up while the first question awaits a receipt, a compatible Chat can move that edit to the assigned conversation after restart. Earlier comparisons stay in place.
+
 ## 0.11.0 - Keep queued questions separate and wait for confirmed deletion
 
 - A compatible Chat can save each queued text and its delivery state under the same opt-in, scope, size and time limits as other drafts. On restart, the person reviews each question before sending it.

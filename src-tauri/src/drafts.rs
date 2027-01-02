@@ -125,6 +125,8 @@ pub(super) struct Reply {
     draft: Option<Draft>,
     #[serde(skip_serializing_if = "Option::is_none")]
     queue: Option<Vec<Question>>,
+    #[serde(rename = "followsRequestId", skip_serializing_if = "Option::is_none")]
+    follows_request_id: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -200,6 +202,8 @@ struct Entry {
     saved: u64,
     revision: String,
     draft: Draft,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    follows_request_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -223,6 +227,14 @@ struct Vault {
 }
 
 impl Vault {
+    fn pending_id(&self, scope: &str) -> Option<&String> {
+        self.entries
+            .get(&Slot::Pending.key(scope))?
+            .draft
+            .request_id
+            .as_ref()
+    }
+
     fn len(&self) -> usize {
         self.entries.len() + self.queues.values().map(Vec::len).sum::<usize>()
     }
@@ -559,12 +571,21 @@ impl Book {
                         if revision.is_none() && v.len() >= LIMIT {
                             return Err("limit");
                         }
+                        // The write order distinguishes a follow-up from an earlier comparison,
+                        // even when both writes have the same clock timestamp.
+                        let follows_request_id =
+                            if slot == Slot::Editor && draft.request_id.is_none() {
+                                v.pending_id(&current.scope).cloned()
+                            } else {
+                                None
+                            };
                         v.entries.insert(
                             key,
                             Entry {
                                 saved: now,
                                 revision: Uuid::new_v4().to_string(),
                                 draft,
+                                follows_request_id,
                             },
                         );
                     }
@@ -575,6 +596,7 @@ impl Book {
                         }
                         let mut entry = v.entries.remove(&current.scope).ok_or("conflict")?;
                         entry.revision = Uuid::new_v4().to_string();
+                        entry.follows_request_id = None;
                         v.entries.insert(to.scope.clone(), entry);
                         self.permits
                             .retain(|_, p| p.slot != Some(slot) || p.grant.scope != current.scope);
@@ -610,9 +632,13 @@ impl Book {
                     .map(|q| q.question)
                     .collect(),
             );
-        } else if let Some(entry) =
-            vault.and_then(|mut v| v.entries.remove(&slot.key(&current.scope)))
+        } else if let Some(entry) = vault
+            .as_mut()
+            .and_then(|v| v.entries.remove(&slot.key(&current.scope)))
         {
+            reply.follows_request_id = entry
+                .follows_request_id
+                .filter(|id| vault.as_ref().and_then(|v| v.pending_id(&current.scope)) == Some(id));
             reply.revision = Some(entry.revision);
             reply.draft = Some(entry.draft);
         }
@@ -1020,6 +1046,70 @@ mod tests {
                 usize::from(action == "forget")
             );
         }
+    }
+
+    #[test]
+    fn only_a_subsequent_editor_write_follows_the_pending_request_after_restart() {
+        let mut c = Client::default();
+        let h = c.enable();
+        let before = c.write(&h, None, "prior comparison").unwrap();
+        let id = Uuid::new_v4().to_string();
+        let pending = c.pending(&h).unwrap().handle;
+        let send = c.record_send(&pending, &id, START).unwrap();
+        assert!(json!(send).get("followsRequestId").is_none());
+        assert!(json!(c.open(1, 1, START).unwrap())
+            .get("followsRequestId")
+            .is_none());
+        let after = c
+            .write(&h, before.revision.as_deref(), "follow-up")
+            .unwrap();
+        assert_eq!(json!(after)["followsRequestId"], id);
+        c.book = Book::default();
+        let source = c.open(1, 1, START).unwrap();
+        assert_eq!(json!(source)["followsRequestId"], id);
+        assert_eq!(source.revision, after.revision);
+        let target = c.open(1, 91, START).unwrap().handle;
+        let other = c.write(&target, None, "keep this").unwrap();
+        assert!(json!(other).get("followsRequestId").is_none());
+        let mv =
+            json!({"op":"move","handle":source.handle,"revision":after.revision,"target":target});
+        assert_eq!(c.call(mv.clone()).err(), Some("conflict"));
+        assert_eq!(json!(c.open(1, 1, START).unwrap())["followsRequestId"], id);
+        c.call(json!({"op":"remove","handle":target,"revision":other.revision}))
+            .unwrap();
+        let moved = c.call_at(mv, START + 1).unwrap();
+        assert!(json!(moved).get("followsRequestId").is_none());
+        assert_eq!(moved.draft.unwrap().text, "follow-up");
+        assert!(c.open(1, 91, START + DAY).unwrap().draft.is_none());
+    }
+
+    #[test]
+    fn editor_does_not_adopt_a_different_or_expired_pending_request() {
+        let mut c = Client::default();
+        let h = c.enable();
+        let pending = c.pending(&h).unwrap().handle;
+        let id = Uuid::new_v4().to_string();
+        let send = c.record_send(&pending, &id, START).unwrap();
+        let editor = c.write(&h, None, "first follow-up").unwrap();
+        assert_eq!(json!(editor)["followsRequestId"], id);
+        c.call(json!({"op":"remove","handle":pending,"revision":send.revision}))
+            .unwrap();
+        let next = Uuid::new_v4().to_string();
+        c.record_send(&pending, &next, START).unwrap();
+        assert!(json!(c.open(1, 1, START).unwrap())
+            .get("followsRequestId")
+            .is_none());
+        let updated = c
+            .call_at(
+                json!({"op":"write","handle":h,"revision":editor.revision,
+            "draft":{"text":"second follow-up"}}),
+                START + 1,
+            )
+            .unwrap();
+        assert_eq!(json!(updated)["followsRequestId"], next);
+        let surviving = c.open(1, 1, START + DAY).unwrap();
+        assert!(json!(surviving).get("followsRequestId").is_none());
+        assert_eq!(surviving.revision, updated.revision);
     }
 
     #[test]

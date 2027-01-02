@@ -44,6 +44,14 @@ the pending send in its original scope. A move cannot use a pending handle
 as its source or destination. Existing editor entries keep their original
 storage key, including any older unconfirmed sends.
 
+When the editor is saved after a pending send, the app records the pending
+UUID with the editor revision. The `open` and `write` replies include
+`followsRequestId` only while that same send is pending in the same scope.
+Use this field to identify a follow-up after restarting the app. An older
+draft awaiting comparison has no such link. The app never infers the order
+from timestamps. An occupied destination rejects the move and leaves the
+source intact. A successful move clears the link and preserves expiration.
+
 ## Queued Chat questions
 
 When `shviaDrafts.queue === true`, an authorized editor handle can access
@@ -144,6 +152,11 @@ including a separate regression for the suspension policy. The in-memory
 tests cover restart, stale receipts, individual expiration, full storage,
 queue moves, deletion-only access and cleanup across scopes. They do not
 exercise a physical device or the server's deletion endpoint.
+
+Two subsequent tests first failed because the follow-up ID was absent.
+All 23 tests then passed, covering recovery after restart, a prior comparison,
+an occupied destination, a successful move and replacement or expiration of
+the pending send. Host Clippy also passed with warnings treated as errors.
 
 The Android ARM64 app passed `cargo check --locked --target aarch64-linux-android
 --lib --manifest-path src-tauri/Cargo.toml`. All 27 page script checks passed
