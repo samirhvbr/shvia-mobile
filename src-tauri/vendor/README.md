@@ -50,6 +50,16 @@ This test asks Android to terminate the test app's renderer. It skips other
 package IDs and verifies the native button and a new WebView after retry.
 It does not verify sign-in or delivery of a message.
 
+For an offline check, dispatch the Android workflow with the optional
+`renderer` input on the branch under test. Only this run uses an accelerated
+x86_64 emulator. The Gradle property `offlineRendererTest=true` adds the
+debug ID suffix and removes Internet permission in the merged manifest.
+The runner checks the packaged app before installation. In this mode the
+instrumentation also waits for the local ShvIA document before the renderer
+exits and after retry. This exercises the native integration without a
+remote server or credentials. Regular builds keep their original app ID
+and Internet permission.
+
 ## Updating Wry
 
 Remove the patch and restore the registry source and checksum in the lockfile

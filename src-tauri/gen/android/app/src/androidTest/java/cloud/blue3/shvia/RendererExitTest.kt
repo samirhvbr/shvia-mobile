@@ -1,5 +1,7 @@
 package cloud.blue3.shvia
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -8,6 +10,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -22,7 +25,9 @@ class RendererExitTest {
   @Test fun rendererExitKeepsTheAppAliveAndRetryBuildsANewView() {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     assumeTrue(context.packageName == "cloud.blue3.shvia.dev")
+    val offline = context.checkSelfPermission(Manifest.permission.INTERNET) == PackageManager.PERMISSION_DENIED
     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      if (offline) scenario.awaitLocalShell()
       lateinit var first: WebView
       scenario.await("a running WebView renderer") { activity ->
         val view = activity.webView() ?: return@await false
@@ -45,6 +50,19 @@ class RendererExitTest {
         assertNull(activity.findViewById<Button>(R.id.retry_webview))
         !next.url.isNullOrEmpty() && next.webViewRenderProcess != null
       }
+      if (offline) scenario.awaitLocalShell()
+    }
+  }
+
+  private fun ActivityScenario<MainActivity>.awaitLocalShell() {
+    val loaded = AtomicBoolean(false)
+    await("the local ShvIA document") { activity ->
+      val view = activity.webView() ?: return@await false
+      if (loaded.get()) return@await true
+      view.evaluateJavascript(
+        "document.readyState === 'complete' && !!document.getElementById('bootstrap')"
+      ) { result -> if (result == "true") loaded.set(true) }
+      false
     }
   }
 
