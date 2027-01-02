@@ -3,6 +3,7 @@ package cloud.blue3.shvia
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.SystemClock
+import android.util.Log
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.Button
@@ -26,32 +27,37 @@ class RendererExitTest {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     assumeTrue(context.packageName == "cloud.blue3.shvia.dev")
     val offline = context.checkSelfPermission(Manifest.permission.INTERNET) == PackageManager.PERMISSION_DENIED
-    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-      if (offline) scenario.awaitLocalShell()
-      lateinit var first: WebView
-      scenario.await("a running WebView renderer") { activity ->
-        val view = activity.webView() ?: return@await false
-        if (view.url.isNullOrEmpty()) return@await false
-        val process = view.webViewRenderProcess ?: return@await false
-        if (!process.terminate()) return@await false
-        first = view
-        true
-      }
-      scenario.await("native recovery after renderer exit") { activity ->
-        val retry = activity.findViewById<Button>(R.id.retry_webview) ?: return@await false
-        assertNull(first.parent)
-        assertNull(activity.webView())
-        assertTrue(retry.isEnabled && retry.performClick())
-        true
-      }
-      scenario.await("a new WebView after manual retry") { activity ->
-        val next = activity.webView() ?: return@await false
-        assertNotSame(first, next)
-        assertNull(activity.findViewById<Button>(R.id.retry_webview))
-        !next.url.isNullOrEmpty() && next.webViewRenderProcess != null
-      }
-      if (offline) scenario.awaitLocalShell()
+    // Closing the last Activity exits Tao's process before JUnit can report.
+    // Run this test alone with waitForActivitiesToComplete=false. Android tears
+    // down the instrumented process after reporting the result.
+    val scenario = ActivityScenario.launch(MainActivity::class.java)
+    if (offline) scenario.awaitLocalShell()
+    lateinit var first: WebView
+    scenario.await("a running WebView renderer") { activity ->
+      val view = activity.webView() ?: return@await false
+      if (view.url.isNullOrEmpty()) return@await false
+      val process = view.webViewRenderProcess ?: return@await false
+      if (!process.terminate()) return@await false
+      first = view
+      true
     }
+    Log.i("ShviaRendererTest", "Renderer termination requested")
+    scenario.await("native recovery after renderer exit") { activity ->
+      val retry = activity.findViewById<Button>(R.id.retry_webview) ?: return@await false
+      assertNull(first.parent)
+      assertNull(activity.webView())
+      assertTrue(retry.isEnabled && retry.performClick())
+      true
+    }
+    Log.i("ShviaRendererTest", "Native recovery shown and retry tapped")
+    scenario.await("a new WebView after manual retry") { activity ->
+      val next = activity.webView() ?: return@await false
+      assertNotSame(first, next)
+      assertNull(activity.findViewById<Button>(R.id.retry_webview))
+      !next.url.isNullOrEmpty() && next.webViewRenderProcess != null
+    }
+    if (offline) scenario.awaitLocalShell()
+    Log.i("ShviaRendererTest", "Replacement WebView ready")
   }
 
   private fun ActivityScenario<MainActivity>.awaitLocalShell() {
@@ -64,6 +70,7 @@ class RendererExitTest {
       ) { result -> if (result == "true") loaded.set(true) }
       false
     }
+    Log.i("ShviaRendererTest", "Local ShvIA document loaded")
   }
 
   private fun MainActivity.webView(): WebView? =

@@ -8,6 +8,10 @@
 
 - The optional Android workflow runs the renderer regression on an accelerated API 35 emulator. Its disposable debug app has a separate ID and no Internet permission. The test checks the local page before and after manual retry.
 
+## 0.13.2 - Report recovery results before closing the last Android activity
+
+- The isolated renderer test lets Android stop the process after JUnit reports. This prevents a normal Tauri exit during test cleanup from being recorded as a crash on slower devices.
+
 ## 0.13.1 - Handle late Android WebView replies without aborting startup
 
 - Skip the initial focus lookup before the local shell has loaded. An Android WebView that takes longer than the caller's timeout to return a URL can now finish starting without a panic. An unavailable URL cannot authorize access to Chat.

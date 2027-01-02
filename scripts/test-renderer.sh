@@ -50,9 +50,13 @@ adb shell dumpsys webviewupdate | grep 'Current WebView package'
 adb install -t "$apk"
 adb install -t "$test_apk"
 adb logcat -c
-adb shell am instrument -w -e class cloud.blue3.shvia.RendererExitTest \
+adb shell am instrument -w -e waitForActivitiesToComplete false -e class cloud.blue3.shvia.RendererExitTest \
   cloud.blue3.shvia.dev.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/renderer.txt"
+adb logcat -d -s ShviaRendererTest:I | tee "$RUNNER_TEMP/pages.txt"
 if ! grep -Fq 'OK (1 test)' "$RUNNER_TEMP/renderer.txt"; then
   adb logcat -d -s AndroidRuntime:E chromium:E RustPanic:E TestRunner:I | tail -100
   exit 1
 fi
+# A skipped test or a network-enabled fixture must not satisfy the offline check.
+test "$(grep -Fc 'Local ShvIA document loaded' "$RUNNER_TEMP/pages.txt")" -eq 2
+grep -Fq 'Replacement WebView ready' "$RUNNER_TEMP/pages.txt"

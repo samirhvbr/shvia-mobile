@@ -45,7 +45,7 @@ build. They cover disposal order, stale callbacks, late permission and
 picker results, and single-use retry. To exercise the real callback, use
 a disposable DEV install with a multiprocess WebView on API 29 or later.
 Build and install both the DEV debug APK and the matching Android test APK.
-Run `adb shell am instrument -w -e class cloud.blue3.shvia.RendererExitTest cloud.blue3.shvia.dev.test/androidx.test.runner.AndroidJUnitRunner`.
+Run `adb shell am instrument -w -e waitForActivitiesToComplete false -e class cloud.blue3.shvia.RendererExitTest cloud.blue3.shvia.dev.test/androidx.test.runner.AndroidJUnitRunner`.
 This test asks Android to terminate the test app's renderer. It skips other
 package IDs and verifies the native button and a new WebView after retry.
 It does not verify sign-in or delivery of a message.
